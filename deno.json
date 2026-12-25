@@ -1,6 +1,6 @@
 {
   "tasks": {
     "start": "deno run --allow-net --allow-read --allow-write --allow-sys server.ts",
-    "dev": "deno run --watch --allow-net --allow-read --allow-write --allow-sys server.ts"
+    "dev": "deno run --watch=server.ts --allow-net --allow-read --allow-write --allow-sys server.ts"
   }
 }

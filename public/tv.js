@@ -2029,6 +2029,11 @@
         ssePill.textContent = '○ RECONNECTING';
         ssePill.classList.remove('live');
       };
+      const closeEs = () => {
+        try { es.close(); } catch {}
+      };
+      window.addEventListener('beforeunload', closeEs);
+      window.addEventListener('pagehide', closeEs);
     } catch {
       ssePill.textContent = '● POLLING';
     }

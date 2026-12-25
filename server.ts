@@ -93,10 +93,43 @@ interface AppState {
 }
 
 // ============================================================
+// Process Safety (prevent dropped LAN sockets from crashing server)
+// ============================================================
+globalThis.addEventListener("unhandledrejection", (e) => {
+  e.preventDefault();
+  console.error("[Slopathlon Unhandled Rejection]", e.reason);
+});
+
+// ============================================================
 // SSE Broadcast Hub
 // ============================================================
-const sseClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
+interface SseClient {
+  controller: ReadableStreamDefaultController<Uint8Array>;
+  closed: boolean;
+}
+
+const sseClients = new Set<SseClient>();
 const textEncoder = new TextEncoder();
+
+function safeEnqueue(client: SseClient, chunk: Uint8Array) {
+  if (client.closed) {
+    sseClients.delete(client);
+    return;
+  }
+  try {
+    // Drop slow/stalled clients instead of building unbounded backpressure
+    if (
+      client.controller.desiredSize !== null &&
+      client.controller.desiredSize <= 0
+    ) {
+      return;
+    }
+    client.controller.enqueue(chunk);
+  } catch {
+    client.closed = true;
+    sseClients.delete(client);
+  }
+}
 
 function broadcastUpdate(reason: string, eventId?: string) {
   const payload = JSON.stringify({
@@ -106,24 +139,16 @@ function broadcastUpdate(reason: string, eventId?: string) {
     ts: Date.now(),
   });
   const chunk = textEncoder.encode(`data: ${payload}\n\n`);
-  for (const controller of sseClients) {
-    try {
-      controller.enqueue(chunk);
-    } catch {
-      sseClients.delete(controller);
-    }
+  for (const client of Array.from(sseClients)) {
+    safeEnqueue(client, chunk);
   }
 }
 
 // Periodic keepalive so connections stay healthy across LAN proxies/browsers
 const keepAliveTimer = setInterval(() => {
   const ping = textEncoder.encode(": ping\n\n");
-  for (const controller of sseClients) {
-    try {
-      controller.enqueue(ping);
-    } catch {
-      sseClients.delete(controller);
-    }
+  for (const client of Array.from(sseClients)) {
+    safeEnqueue(client, ping);
   }
 }, 20000);
 Deno.unrefTimer(keepAliveTimer);
@@ -977,10 +1002,26 @@ async function serveStaticFile(filePath: string, downloadName?: string): Promise
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
+  const method = req.method.toUpperCase();
+  const url = new URL(req.url);
+  if (method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+        "access-control-allow-headers": "content-type",
+      },
+    });
+  }
   try {
-    return await routeRequest(req);
+    const res = await routeRequest(req);
+    if (method !== "GET" && method !== "HEAD") {
+      console.log(`[${method}] ${url.pathname} -> ${res.status}`);
+    }
+    return res;
   } catch (err) {
-    console.error("[Slopathlon Server Error]", req.method, req.url, err);
+    console.error("[Slopathlon Server Error]", method, url.pathname, err);
     const msg = err instanceof Error ? err.message : String(err);
     return errorResponse(`Server error: ${msg}`, 500);
   }
@@ -1069,25 +1110,41 @@ async function routeRequest(req: Request): Promise<Response> {
 
   // --- SSE Real-Time Stream ---
   if (method === "GET" && path === "/api/stream") {
-    let ctrl: ReadableStreamDefaultController<Uint8Array>;
+    let client: SseClient | null = null;
+    const cleanup = () => {
+      if (!client) return;
+      client.closed = true;
+      sseClients.delete(client);
+      try {
+        client.controller.close();
+      } catch {
+        // already closed
+      }
+    };
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        ctrl = controller;
-        sseClients.add(controller);
-        controller.enqueue(
+        client = { controller, closed: false };
+        sseClients.add(client);
+        req.signal.addEventListener("abort", cleanup, { once: true });
+        safeEnqueue(
+          client,
           textEncoder.encode(`data: ${JSON.stringify({ type: "connected", ts: Date.now() })}\n\n`)
         );
       },
       cancel() {
-        sseClients.delete(ctrl);
+        if (client) {
+          client.closed = true;
+          sseClients.delete(client);
+        }
       },
     });
     return new Response(stream, {
       status: 200,
       headers: {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        "connection": "keep-alive",
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
       },
     });
   }
@@ -1730,5 +1787,15 @@ if (import.meta.main) {
   }
   console.log("");
 
-  Deno.serve({ port: PORT, hostname: HOST }, handleRequest);
+  Deno.serve(
+    {
+      port: PORT,
+      hostname: HOST,
+      onError(err) {
+        console.error("[Slopathlon HTTP Error]", err);
+        return errorResponse("Internal server error", 500);
+      },
+    },
+    handleRequest
+  );
 }

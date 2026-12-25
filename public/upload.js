@@ -673,14 +673,4 @@
   initModePills();
   initAvatarPicker();
   loadEvents(false);
-
-  try {
-    const es = new EventSource('/api/stream');
-    es.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(e.data);
-        if (msg.type === 'refresh') loadEvents(true);
-      } catch {}
-    };
-  } catch {}
 })();
