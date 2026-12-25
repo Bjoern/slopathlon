@@ -1,0 +1,2265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALPENBLITZ — Slopathlon 3D Bobsleigh</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: #06101f;
+    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    color: #f4f9ff;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script src="/slop-sdk.js"></script>
+<script>
+  if (!window.Slop) {
+    const keys = {};
+    addEventListener('keydown', e => {
+      if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+      keys[e.code] = true;
+    }, { passive: false });
+    addEventListener('keyup', e => { keys[e.code] = false; });
+    addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+    window.Slop = {
+      getInput(p = 0) {
+        if (p === 0) return { x: (keys.KeyD?1:0)-(keys.KeyA?1:0), y: (keys.KeyS?1:0)-(keys.KeyW?1:0), a: !!keys.Space, b: !!keys.ShiftLeft, start: !!(keys.Digit1 || keys.KeyP) };
+        return { x: (keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0), y: (keys.ArrowDown?1:0)-(keys.ArrowUp?1:0), a: !!keys.Enter, b: !!keys.ShiftRight, start: !!keys.Digit2 };
+      },
+      finish(res) { console.log('SLOP_RESULT (standalone):', res); },
+      resetFinish() {},
+      playBeep() {},
+      getConfig() { return { mode: 'standalone', players: null, p1Name: 'P1', p2Name: 'P2', p1Color: '#00f5d4', p2Color: '#ff4d6d' }; }
+    };
+  }
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // CONFIGURATION & CONSTANTS
+  // =========================================================================
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const CFG = Slop.getConfig();
+  const MAX_MATCH_TIME = 120.0;        // Hard 2-minute Slopathlon timer
+  const GRACE_FINISH_TIME = 12.0;      // In 2P, trailing player gets 12s after leader finishes
+
+  const TRACK_LENGTH = 1560.0;         // Meters (~46-54s clean run)
+  const DS = 3.0;                      // Track sample spacing in meters
+  const NUM_SAMPLES = Math.floor(TRACK_LENGTH / DS) + 45; // Extra run-out past finish
+  const R_TUBE = 4.65;                 // Half-pipe ice chute radius (meters)
+  const MAX_PHI = 1.26;                // Visual rim angle (~72 deg)
+  const LIP_ANGLE = 1.21;              // Fly-out threshold (~69.3 deg)
+  const DANGER_ANGLE = 0.98;           // Red warning zone (~56 deg)
+  const N_ARC = 10;                    // Facets across the U-chute cross-section
+  const G_EFF = 9.81;                  // Gravity constant
+
+  // Progressive ring distances ahead of camera (44 rings -> 270m sightline, 60 FPS on Pi 500)
+  const RING_OFFSETS = [];
+  {
+    let d = 2.0;
+    for (let i = 0; i < 18; i++) { RING_OFFSETS.push(d); d += 3.0; }
+    for (let i = 0; i < 14; i++) { RING_OFFSETS.push(d); d += 6.0; }
+    for (let i = 0; i < 12; i++) { RING_OFFSETS.push(d); d += 12.0; }
+  }
+
+  // Named course sections for Olympic broadcast banner
+  const SECTIONS = [
+    { start: 0,    end: 45,   name: 'START HOUSE',       hint: 'MASH A / SPACE TO PUSH!' },
+    { start: 45,   end: 175,  name: 'GLACIER DROP',      hint: 'FIND THE GLOWING LINE' },
+    { start: 175,  end: 325,  name: 'SUNNY CORNER',      hint: 'SWEEPING LEFT BANK' },
+    { start: 325,  end: 465,  name: 'ALPINE CHICANE',    hint: 'QUICK S-BEND' },
+    { start: 465,  end: 575,  name: 'SPEED CHUTE',       hint: 'HAIRPIN AHEAD — READY BRAKE!' },
+    { start: 575,  end: 735,  name: 'THE KREISEL',       hint: 'BRAKE & CARVE HIGH!' },
+    { start: 735,  end: 875,  name: 'CRYSTAL TUNNEL',    hint: 'ICE GALLERY' },
+    { start: 875,  end: 1025, name: 'HORSESHOE LEFT',    hint: 'SHARP LEFT — FEATHER BRAKE!' },
+    { start: 1025, end: 1185, name: 'LABYRINTH S-CURVES',hint: 'FLOW THE OPTIMAL LINE' },
+    { start: 1185, end: 1375, name: "DEVIL'S HAIRPIN",   hint: 'EXTREME RIGHT — BRAKE HARD!' },
+    { start: 1375, end: 1700, name: 'FINISH SPRINT',     hint: 'FULL TUCK TO THE LINE!' },
+  ];
+
+  // =========================================================================
+  // PROCEDURAL WEB AUDIO ENGINE (ICE HISS, BRAKE SCRAPE, WIND, BEEPS)
+  // =========================================================================
+  const Sound = (() => {
+    let ac = null;
+    let noiseBuf = null;
+    let iceGain = null, iceFilter = null;
+    let brakeGain = null, brakeFilter = null;
+    let warnOsc = null, warnGain = null;
+    let started = false;
+
+    function init() {
+      if (started) {
+        if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try {
+        ac = new AC();
+        // 2-second white noise buffer for ice runners & brake scrape
+        const len = ac.sampleRate * 2;
+        noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+        // Ice & wind hiss
+        const iceSrc = ac.createBufferSource();
+        iceSrc.buffer = noiseBuf;
+        iceSrc.loop = true;
+        iceFilter = ac.createBiquadFilter();
+        iceFilter.type = 'bandpass';
+        iceFilter.frequency.value = 900;
+        iceFilter.Q.value = 1.4;
+        iceGain = ac.createGain();
+        iceGain.gain.value = 0.0001;
+        iceSrc.connect(iceFilter);
+        iceFilter.connect(iceGain);
+        iceGain.connect(ac.destination);
+        iceSrc.start();
+
+        // Steel brake rake scrape
+        const brakeSrc = ac.createBufferSource();
+        brakeSrc.buffer = noiseBuf;
+        brakeSrc.loop = true;
+        brakeFilter = ac.createBiquadFilter();
+        brakeFilter.type = 'highpass';
+        brakeFilter.frequency.value = 2100;
+        brakeGain = ac.createGain();
+        brakeGain.gain.value = 0.0001;
+        brakeSrc.connect(brakeFilter);
+        brakeFilter.connect(brakeGain);
+        brakeGain.connect(ac.destination);
+        brakeSrc.start();
+
+        // Danger wall rumble
+        warnOsc = ac.createOscillator();
+        warnOsc.type = 'sawtooth';
+        warnOsc.frequency.value = 115;
+        warnGain = ac.createGain();
+        warnGain.gain.value = 0.0001;
+        warnOsc.connect(warnGain);
+        warnGain.connect(ac.destination);
+        warnOsc.start();
+
+        started = true;
+      } catch (_) {}
+    }
+
+    function updateContinuous(maxSpeed, brakingIntensity, dangerIntensity, active) {
+      if (!started || !ac) return;
+      const t = ac.currentTime;
+      if (!active) {
+        iceGain.gain.setTargetAtTime(0.0001, t, 0.08);
+        brakeGain.gain.setTargetAtTime(0.0001, t, 0.05);
+        warnGain.gain.setTargetAtTime(0.0001, t, 0.05);
+        return;
+      }
+      const spNorm = Math.min(1, maxSpeed / 40);
+      iceFilter.frequency.setTargetAtTime(450 + spNorm * 2200, t, 0.08);
+      iceGain.gain.setTargetAtTime(0.008 + spNorm * spNorm * 0.065, t, 0.08);
+
+      brakeGain.gain.setTargetAtTime(brakingIntensity > 0 ? 0.095 * brakingIntensity : 0.0001, t, 0.03);
+      brakeFilter.frequency.setTargetAtTime(1700 + spNorm * 1400, t, 0.05);
+
+      const pulse = dangerIntensity > 0 ? (0.5 + 0.5 * Math.sin(t * 36)) * 0.055 * dangerIntensity : 0.0001;
+      warnGain.gain.setTargetAtTime(pulse, t, 0.03);
+      warnOsc.frequency.setTargetAtTime(110 + dangerIntensity * 70, t, 0.04);
+    }
+
+    function beep(freq, dur, type) {
+      Slop.playBeep(freq, dur, type);
+    }
+
+    function crash() {
+      Slop.playBeep(140, 0.35, 'sawtooth');
+      Slop.playBeep(82, 0.45, 'square');
+    }
+
+    function split() {
+      Slop.playBeep(660, 0.09, 'triangle');
+      setTimeout(() => Slop.playBeep(990, 0.16, 'triangle'), 85);
+    }
+
+    function finishFanfare() {
+      const notes = [523, 659, 784, 1046];
+      notes.forEach((f, idx) => setTimeout(() => Slop.playBeep(f, 0.16, 'triangle'), idx * 95));
+    }
+
+    return { init, updateContinuous, beep, crash, split, finishFanfare };
+  })();
+
+  // =========================================================================
+  // PREMADE ALPINE TRACK GENERATOR (TRUE 3D SPINE + OPTIMAL LINE + LANDMARKS)
+  // =========================================================================
+  function smoothStep(edge0, edge1, x) {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  }
+
+  function bump(s, a, b, ramp) {
+    return smoothStep(a, a + ramp, s) * (1 - smoothStep(b - ramp, b, s));
+  }
+
+  function rawCurvature(s) {
+    // Positive kappa = right turn (pushes sled up LEFT wall, phi < 0)
+    // Negative kappa = left turn (pushes sled up RIGHT wall, phi > 0)
+    let k = 0;
+    // Gentle opener kink in Glacier Drop
+    k +=  0.0065 * bump(s, 95, 165, 25);
+    // Sunny Corner (long sweeping Left)
+    k += -0.0115 * bump(s, 180, 315, 34);
+    // Alpine Chicane (Right -> Left S-bend)
+    k +=  0.0145 * bump(s, 330, 395, 22);
+    k += -0.0155 * bump(s, 400, 465, 22);
+    // THE KREISEL (Big 180-deg banked Right hairpin — brake needed at top speed!)
+    k +=  0.0235 * bump(s, 575, 725, 32);
+    // Crystal Ice Tunnel (smooth Left sweeper inside glowing arches)
+    k += -0.0120 * bump(s, 750, 860, 28);
+    // HORSESHOE LEFT (Sharp tightening Left hairpin!)
+    k += -0.0250 * bump(s, 885, 1015, 28);
+    // Labyrinth S-Curves (Right -> Left -> Right rhythm)
+    k +=  0.0155 * bump(s, 1030, 1085, 18);
+    k += -0.0165 * bump(s, 1085, 1140, 18);
+    k +=  0.0145 * bump(s, 1140, 1185, 16);
+    // DEVIL'S HAIRPIN (Extreme Right finale hairpin!)
+    k +=  0.0270 * bump(s, 1200, 1360, 30);
+    // Slight victory sweep to finish
+    k += -0.0055 * bump(s, 1390, 1470, 26);
+    return k;
+  }
+
+  function rawPitch(s) {
+    // Negative pitch = downhill slope (radians)
+    if (s < 42) return -0.045;
+    let p = -0.105;
+    p -= 0.045 * bump(s, 45, 160, 25);    // Glacier Drop steep plunge
+    p -= 0.050 * bump(s, 465, 575, 25);   // Speed Chute plunge before Kreisel!
+    p += 0.028 * bump(s, 610, 710, 25);   // Slight leveling in Kreisel
+    p -= 0.032 * bump(s, 740, 870, 25);   // Ice Tunnel dive
+    p -= 0.035 * bump(s, 1170, 1340, 28); // Steep entry into Devil's Hairpin
+    p -= 0.025 * bump(s, 1380, 1540, 30); // Final sprint drop
+    // Run-out uphill deceleration past finish line
+    if (s > TRACK_LENGTH) {
+      p = -0.06 + 0.14 * smoothStep(TRACK_LENGTH, TRACK_LENGTH + 90, s);
+    }
+    return p;
+  }
+
+  const Track = (() => {
+    const pts = new Array(NUM_SAMPLES);
+    let x = 0, y = 260, z = 0;
+    let yaw = 0;
+
+    // Precompute curvature & pitch arrays
+    const kappas = new Float32Array(NUM_SAMPLES);
+    const pitches = new Float32Array(NUM_SAMPLES);
+    const phiOpts = new Float32Array(NUM_SAMPLES);
+    const warnDirs = new Int8Array(NUM_SAMPLES); // -1 = sharp left ahead, +1 = sharp right ahead
+
+    for (let i = 0; i < NUM_SAMPLES; i++) {
+      const s = i * DS;
+      kappas[i] = rawCurvature(s);
+      pitches[i] = rawPitch(s);
+    }
+
+    // Build 3D spine & orthonormal frames (R, U, T)
+    for (let i = 0; i < NUM_SAMPLES; i++) {
+      const s = i * DS;
+      const pitch = pitches[i];
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+
+      const Tx = sy * cp, Ty = sp, Tz = cy * cp;
+      const Rx = cy, Ry = 0, Rz = -sy;
+      // U = T x R
+      const Ux = Ty * Rz - Tz * Ry;
+      const Uy = Tz * Rx - Tx * Rz;
+      const Uz = Tx * Ry - Ty * Rx;
+
+      pts[i] = {
+        s, x, y, z, yaw, pitch,
+        kappa: kappas[i],
+        Tx, Ty, Tz,
+        Rx, Ry, Rz,
+        Ux, Uy, Uz,
+        inTunnel: s >= 738 && s <= 872,
+      };
+
+      x += Tx * DS;
+      y += Ty * DS;
+      z += Tz * DS;
+      yaw += kappas[i] * DS;
+    }
+
+    // Compute smooth Optimal Racing Line phiOpt(s) with slight anticipation look-ahead
+    for (let i = 0; i < NUM_SAMPLES; i++) {
+      // Average curvature slightly ahead (anticipate entry)
+      let kAvg = 0;
+      let wSum = 0;
+      for (let o = -3; o <= 6; o++) {
+        const idx = Math.max(0, Math.min(NUM_SAMPLES - 1, i + o));
+        const w = 1 - Math.abs(o - 1.5) / 8;
+        if (w > 0) { kAvg += kappas[idx] * w; wSum += w; }
+      }
+      kAvg /= wSum;
+      // Ideal racing speed slows slightly for sharp hairpins
+      const absK = Math.abs(kAvg);
+      const vIdeal = absK > 0.018 ? 29.0 : (absK > 0.012 ? 32.5 : 35.0);
+      const eq = -Math.atan((kAvg * vIdeal * vIdeal) / G_EFF);
+      phiOpts[i] = Math.max(-0.92, Math.min(0.92, eq * 0.84));
+      pts[i].phiOpt = phiOpts[i];
+
+      // Look 25-75m ahead for sharp corner warning badges
+      let maxAbs = 0, dir = 0;
+      for (let look = 6; look <= 26; look++) {
+        const idx = Math.min(NUM_SAMPLES - 1, i + look);
+        if (Math.abs(kappas[idx]) > maxAbs) {
+          maxAbs = Math.abs(kappas[idx]);
+          dir = kappas[idx] > 0 ? 1 : -1;
+        }
+      }
+      warnDirs[i] = maxAbs >= 0.018 ? dir : 0;
+      pts[i].warnDir = warnDirs[i];
+      pts[i].warnSeverity = maxAbs >= 0.023 ? 2 : (maxAbs >= 0.018 ? 1 : 0);
+    }
+
+    // Landmarks: Overhead Gantries
+    const gantries = [
+      { s: 45,           label: 'LOAD IN',  color: '#00f5d4', accent: '#0a2540' },
+      { s: 500,          label: 'SPLIT 1',  color: '#38bdf8', accent: '#0f172a' },
+      { s: 950,          label: 'SPLIT 2',  color: '#38bdf8', accent: '#0f172a' },
+      { s: TRACK_LENGTH, label: 'FINISH',   color: '#ffdf4d', accent: '#d90429', isFinish: true },
+    ];
+
+    // Trackside trees & banners (deterministic pseudo-random)
+    const props = [];
+    let seed = 4219;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    for (let s = 30; s < TRACK_LENGTH + 90; s += 15) {
+      const idx = Math.min(NUM_SAMPLES - 1, Math.floor(s / DS));
+      const p = pts[idx];
+      if (p.inTunnel) continue;
+      const sideList = [-1, 1];
+      for (const side of sideList) {
+        // Place corner chevron signs on the outer rim of sharp turns!
+        const isOuterSharp = (p.kappa > 0.016 && side === -1) || (p.kappa < -0.016 && side === 1);
+        if (isOuterSharp) {
+          props.push({ s, side, type: 'chevron', dir: p.kappa > 0 ? 1 : -1, offset: 0.7 });
+        } else if (s > TRACK_LENGTH - 150) {
+          props.push({ s, side, type: 'banner', color: (Math.floor(s / 15) % 2 === 0) ? '#ff3355' : '#00e5ff', offset: 1.0 });
+        } else if (rand() < 0.72) {
+          props.push({ s, side, type: 'pine', scale: 0.8 + rand() * 0.75, offset: 1.8 + rand() * 5.2 });
+        }
+      }
+    }
+
+    function sample(s) {
+      const clamped = Math.max(0, Math.min((NUM_SAMPLES - 1.001) * DS, s));
+      const f = clamped / DS;
+      const i = Math.floor(f);
+      const t = f - i;
+      const a = pts[i], b = pts[i + 1];
+      return {
+        s: clamped,
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+        yaw: a.yaw + (b.yaw - a.yaw) * t,
+        pitch: a.pitch + (b.pitch - a.pitch) * t,
+        kappa: a.kappa + (b.kappa - a.kappa) * t,
+        Tx: a.Tx + (b.Tx - a.Tx) * t,
+        Ty: a.Ty + (b.Ty - a.Ty) * t,
+        Tz: a.Tz + (b.Tz - a.Tz) * t,
+        Rx: a.Rx + (b.Rx - a.Rx) * t,
+        Ry: a.Ry + (b.Ry - a.Ry) * t,
+        Rz: a.Rz + (b.Rz - a.Rz) * t,
+        Ux: a.Ux + (b.Ux - a.Ux) * t,
+        Uy: a.Uy + (b.Uy - a.Uy) * t,
+        Uz: a.Uz + (b.Uz - a.Uz) * t,
+        phiOpt: a.phiOpt + (b.phiOpt - a.phiOpt) * t,
+        inTunnel: a.inTunnel,
+        warnDir: a.warnDir,
+        warnSeverity: a.warnSeverity,
+      };
+    }
+
+    function tubePoint(st, phi, radialInset = 0) {
+      const r = R_TUBE - radialInset;
+      const sinP = Math.sin(phi);
+      const cosP = Math.cos(phi);
+      const rOff = r * sinP;
+      const uOff = R_TUBE - r * cosP;
+      return {
+        x: st.x + rOff * st.Rx + uOff * st.Ux,
+        y: st.y + rOff * st.Ry + uOff * st.Uy,
+        z: st.z + rOff * st.Rz + uOff * st.Uz,
+      };
+    }
+
+    return { pts, sample, tubePoint, gantries, props };
+  })();
+
+  // =========================================================================
+  // MOUNTAINS BACKDROP (PROCEDURAL PARALLAX PEAKS)
+  // =========================================================================
+  const Mountains = (() => {
+    const peaks = [];
+    let seed = 9137;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    const count = 48;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2;
+      peaks.push({
+        angle,
+        height: 0.14 + rand() * 0.24,
+        width: 0.11 + rand() * 0.12,
+        snowLine: 0.48 + rand() * 0.18,
+        layer: i % 2, // 0 = far, 1 = mid
+      });
+    }
+    return peaks;
+  })();
+
+  // =========================================================================
+  // GAME STATE & PLAYER SLED MODEL
+  // =========================================================================
+  let gameState = 'TITLE'; // 'TITLE' | 'COUNTDOWN' | 'RACING' | 'FINISHED'
+  let numPlayers = CFG.players === 1 || CFG.players === 2 ? CFG.players : 1;
+  let globalTimer = MAX_MATCH_TIME;
+  let raceElapsed = 0;
+  let countdownTimer = 3.2;
+  let lastCountdownNum = 4;
+  let graceTimer = -1;     // Triggered in 2P once first player finishes
+  let finishLockout = 0;   // Prevents accidental instant restart on results screen
+  let finishCalled = false;
+  let attractS = 40;
+  let titleNavCooldown = 0;
+  let prevStartPressed = false;
+  let lastResultData = null;
+
+  function createPlayer(idx) {
+    const isP1 = idx === 0;
+    const startPhi = numPlayers === 2 ? (isP1 ? -0.22 : 0.22) : 0;
+    return {
+      index: idx,
+      name: isP1 ? (CFG.p1Name || 'P1') : (CFG.p2Name || 'P2'),
+      color: isP1 ? (CFG.p1Color || '#00f5d4') : (CFG.p2Color || '#ff4d6d'),
+      s: 0,
+      speed: 0,           // m/s
+      topSpeed: 0,        // m/s
+      phi: startPhi,      // Wall angle in radians (0 = bottom center)
+      startPhi,
+      phiVel: 0,          // Angular velocity rad/s
+      steerSmooth: 0,
+      braking: false,
+      tucking: false,
+      // Push-start phase (s < 42m)
+      pushPhase: true,
+      pushTaps: 0,
+      pushPower: 0,       // 0..1
+      prevTapA: false,
+      prevTapDir: 0,
+      pushPulse: 0,
+      // Optimal line & telemetry
+      onOptimal: false,
+      lineStreak: 0,
+      optimalFrames: 0,
+      racingFrames: 0,
+      dangerLevel: 0,     // 0..1
+      gForce: 1.0,
+      // Wipeout / fly-out recovery
+      wipeoutTimer: 0,    // > 0 means currently airborne/crashing
+      wipeoutSide: 0,
+      invulnTimer: 0,     // Brief stability grace after respawn
+      crashes: 0,
+      shake: 0,
+      // Splits & finish
+      split1: null,
+      split2: null,
+      finished: false,
+      finishTime: null,
+      finishOrder: 0,
+      score: 0,
+      scoreBreakdown: null,
+      // Camera smoothing
+      camRoll: 0,
+      camPhi: 0,
+      // Banner popup
+      bannerText: '',
+      bannerSub: '',
+      bannerTimer: 0,
+      lastSectionIdx: -1,
+      // Local particle pool (ice spray, brake sparks, crash snow)
+      particles: [],
+    };
+  }
+
+  let players = [createPlayer(0)];
+
+  function startMatch() {
+    Sound.init();
+    if (typeof Slop.resetFinish === 'function') Slop.resetFinish();
+    finishCalled = false;
+    lastResultData = null;
+    globalTimer = MAX_MATCH_TIME;
+    raceElapsed = 0;
+    countdownTimer = 3.0;
+    lastCountdownNum = 4;
+    graceTimer = -1;
+    finishLockout = 0;
+    players = [];
+    for (let i = 0; i < numPlayers; i++) {
+      players.push(createPlayer(i));
+    }
+    gameState = 'COUNTDOWN';
+    Sound.beep(440, 0.08, 'triangle');
+  }
+
+  function spawnParticles(p, count, type) {
+    for (let i = 0; i < count; i++) {
+      if (p.particles.length > 90) p.particles.shift();
+      p.particles.push({
+        type, // 'ice' | 'brake' | 'danger' | 'snow'
+        x: (Math.random() - 0.5) * 44,
+        y: (Math.random() - 0.5) * 18,
+        vx: (Math.random() - 0.5) * (type === 'snow' ? 420 : 180),
+        vy: -(80 + Math.random() * (type === 'snow' ? 320 : 170)),
+        size: type === 'snow' ? (4 + Math.random() * 8) : (2 + Math.random() * 4),
+        life: 0.22 + Math.random() * (type === 'snow' ? 0.55 : 0.25),
+        maxLife: 0.45,
+      });
+    }
+  }
+
+  // =========================================================================
+  // PHYSICS UPDATE PER PLAYER
+  // =========================================================================
+  function updatePlayer(p, dt) {
+    const inp = Slop.getInput(p.index);
+    const st = Track.sample(p.s);
+
+    // Update particles
+    for (let i = p.particles.length - 1; i >= 0; i--) {
+      const pt = p.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 420 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) p.particles.splice(i, 1);
+    }
+
+    p.shake = Math.max(0, p.shake - dt * 2.8);
+    if (p.bannerTimer > 0) p.bannerTimer -= dt;
+    if (p.invulnTimer > 0) p.invulnTimer -= dt;
+    if (p.pushPulse > 0) p.pushPulse = Math.max(0, p.pushPulse - dt * 5);
+
+    // Finished coast-out
+    if (p.finished) {
+      p.braking = false;
+      p.tucking = false;
+      p.dangerLevel = 0;
+      p.speed = Math.max(0, p.speed - 11.5 * dt);
+      p.s = Math.min(TRACK_LENGTH + 115, p.s + p.speed * dt);
+      p.phi += (0 - p.phi) * Math.min(1, dt * 4.0);
+      p.phiVel = 0;
+      p.camPhi += (p.phi * 0.52 - p.camPhi) * Math.min(1, dt * 7);
+      p.camRoll += (p.phi * 0.36 - p.camRoll) * Math.min(1, dt * 7);
+      return;
+    }
+
+    // Active Wipeout / Fly-out recovery animation
+    if (p.wipeoutTimer > 0) {
+      p.wipeoutTimer -= dt;
+      p.braking = false;
+      p.dangerLevel = 0;
+      p.speed = Math.max(6, p.speed - 18 * dt);
+      p.s = Math.min(TRACK_LENGTH - 5, p.s + p.speed * 0.35 * dt);
+      if (p.wipeoutTimer <= 0) {
+        // Drop smoothly back onto chute center
+        p.phi = 0;
+        p.phiVel = 0;
+        p.speed = 15.5;
+        p.invulnTimer = 1.1;
+        p.bannerText = 'BACK ON ICE!';
+        p.bannerSub = 'BUILD SPEED!';
+        p.bannerTimer = 1.0;
+        Sound.beep(480, 0.12, 'triangle');
+      }
+      p.camPhi += (0 - p.camPhi) * Math.min(1, dt * 5);
+      p.camRoll += (0 - p.camRoll) * Math.min(1, dt * 5);
+      return;
+    }
+
+    // Check section transitions (skip START HOUSE banner since push-start meter is shown)
+    for (let si = 0; si < SECTIONS.length; si++) {
+      if (p.s >= SECTIONS[si].start && p.s < SECTIONS[si].end) {
+        if (p.lastSectionIdx !== si) {
+          p.lastSectionIdx = si;
+          if (si > 0) {
+            p.bannerText = SECTIONS[si].name;
+            p.bannerSub = SECTIONS[si].hint;
+            p.bannerTimer = 2.0;
+          }
+        }
+        break;
+      }
+    }
+
+    // =====================================================================
+    // PHASE 1: OLYMPIC PUSH START (s < 42m)
+    // =====================================================================
+    if (p.pushPhase) {
+      const tapA = inp.a && !p.prevTapA;
+      const tapDir = (inp.x > 0.5 ? 1 : (inp.x < -0.5 ? -1 : 0));
+      const tapStrafe = tapDir !== 0 && tapDir !== p.prevTapDir;
+      p.prevTapA = inp.a;
+      if (tapDir !== 0) p.prevTapDir = tapDir;
+
+      if (tapA || tapStrafe) {
+        p.pushTaps++;
+        p.pushPower = Math.min(1.0, p.pushPower + 0.088);
+        p.speed = Math.min(24.5, p.speed + 1.55);
+        p.pushPulse = 1.0;
+        p.shake = Math.max(p.shake, 0.14);
+        Sound.beep(310 + p.pushPower * 420, 0.045, 'square');
+        spawnParticles(p, 3, 'ice');
+      }
+      // Baseline acceleration so player is never stuck even without mashing
+      const baseTarget = 14.2 + p.pushPower * 10.3;
+      if (p.speed < baseTarget) {
+        p.speed += (baseTarget - p.speed) * Math.min(1, dt * 2.6) + 3.2 * dt;
+      }
+      p.s += p.speed * dt;
+      p.phi += (p.startPhi - p.phi) * Math.min(1, dt * 6);
+      p.phiVel = 0;
+
+      if (p.s >= 42.0) {
+        p.pushPhase = false;
+        p.speed = Math.max(p.speed, 14.5 + p.pushPower * 9.5);
+        p.bannerText = p.pushPower > 0.78 ? 'BLAZING START!' : (p.pushPower > 0.4 ? 'CLEAN LOAD-IN!' : 'LOADED!');
+        p.bannerSub = 'PUSH ' + Math.round(p.pushPower * 100) + '%';
+        p.bannerTimer = 1.4;
+        Sound.beep(740, 0.12, 'triangle');
+      }
+      p.camPhi = 0;
+      p.camRoll = 0;
+      return;
+    }
+
+    // =====================================================================
+    // PHASE 2: FULL 3D ICE CHUTE PHYSICS
+    // =====================================================================
+    p.racingFrames++;
+    p.braking = Boolean(inp.b || inp.y > 0.38);
+    p.tucking = !p.braking && Boolean(inp.a || inp.y < -0.38);
+    p.steerSmooth += (inp.x - p.steerSmooth) * Math.min(1, dt * 11.5);
+
+    // 1. Longitudinal Speed Dynamics
+    // Downhill gravity acceleration (-sin(pitch) is positive downhill)
+    const gravAccel = -Math.sin(st.pitch) * 14.8;
+
+    // Optimal racing line check
+    const optDiff = Math.abs(p.phi - st.phiOpt);
+    p.onOptimal = optDiff < 0.21 && !p.braking && Math.abs(p.phi) < DANGER_ANGLE;
+    if (p.onOptimal) {
+      p.optimalFrames++;
+      p.lineStreak = Math.min(5.0, p.lineStreak + dt);
+    } else {
+      p.lineStreak = Math.max(0, p.lineStreak - dt * 2.2);
+    }
+
+    // Aero drag + runner ice friction
+    const aeroCoeff = p.tucking ? 0.00106 : 0.00122;
+    const aeroDrag = aeroCoeff * p.speed * p.speed;
+    const steerScrub = Math.abs(p.steerSmooth) * 0.42;
+    const lineFlowBonus = p.onOptimal ? (0.85 + Math.min(1.1, p.lineStreak * 0.35)) : 0;
+    const wallScrub = Math.abs(p.phi) > DANGER_ANGLE ? (Math.abs(p.phi) - DANGER_ANGLE) * 10.5 : 0;
+    const brakeDecel = p.braking ? (13.8 + p.speed * 0.18) : 0;
+
+    let accel = gravAccel + lineFlowBonus - aeroDrag - steerScrub - wallScrub - brakeDecel - 0.18;
+    p.speed = Math.max(10.0, Math.min(43.5, p.speed + accel * dt));
+    if (p.speed > p.topSpeed) p.topSpeed = p.speed;
+
+    // 2. Lateral Wall-Banking Physics (Centrifugal Force + Gravity + Steer)
+    // Right turn (kappa > 0) pushes sled UP the LEFT wall (negative phi)!
+    const aCent = -st.kappa * p.speed * p.speed; // signed lateral accel in m/s^2
+    const tanCent = aCent * Math.cos(p.phi);
+    const tanGrav = -G_EFF * Math.sin(p.phi);
+
+    // Responsive steering force (slightly firmer when not braking, crisp blade bite)
+    const steerAuthority = (p.tucking ? 11.4 : 13.0) * (0.55 + 0.45 * Math.min(1, p.speed / 28));
+    const steerForce = p.steerSmooth * steerAuthority;
+
+    // Lateral damping (braking settles wobble slightly faster)
+    const damping = p.braking ? 4.2 : 2.95;
+
+    const phiAccel = (tanCent + tanGrav + steerForce) / R_TUBE - p.phiVel * damping;
+    p.phiVel += phiAccel * dt;
+    p.phi += p.phiVel * dt;
+
+    // Compute realistic G-Force for HUD
+    const normalG = (Math.cos(p.phi) * G_EFF + Math.sin(p.phi) * (-aCent)) / G_EFF;
+    p.gForce += (Math.max(0.5, Math.abs(normalG)) - p.gForce) * Math.min(1, dt * 8);
+
+    // 3. Danger Zone & Fly-Out Check
+    const absPhi = Math.abs(p.phi);
+    if (absPhi > DANGER_ANGLE) {
+      p.dangerLevel = Math.min(1, (absPhi - DANGER_ANGLE) / (LIP_ANGLE - DANGER_ANGLE));
+      p.shake = Math.max(p.shake, 0.15 + p.dangerLevel * 0.35);
+      if (Math.random() < 0.65) spawnParticles(p, 2, 'danger');
+    } else {
+      p.dangerLevel = 0;
+    }
+
+    // Fly-out over the ice rim!
+    if (absPhi > LIP_ANGLE) {
+      if (p.invulnTimer > 0) {
+        p.phi = Math.sign(p.phi) * (LIP_ANGLE - 0.04);
+        p.phiVel *= -0.4;
+      } else {
+        p.wipeoutTimer = 1.65;
+        p.wipeoutSide = Math.sign(p.phi);
+        p.crashes++;
+        p.lineStreak = 0;
+        p.shake = 1.0;
+        p.bannerText = 'FLY-OUT WIPEOUT!';
+        p.bannerSub = 'BRAKE BEFORE HAIRPINS!';
+        p.bannerTimer = 1.7;
+        spawnParticles(p, 38, 'snow');
+        Sound.crash();
+        return;
+      }
+    }
+
+    // Brake sparks & ice spray
+    if (p.braking && p.speed > 12) {
+      p.shake = Math.max(p.shake, 0.18);
+      if (Math.random() < 0.85) spawnParticles(p, 3, 'brake');
+    } else if (p.speed > 20 && Math.random() < 0.55) {
+      spawnParticles(p, 1, 'ice');
+    }
+
+    // 4. Advance Track Distance & Splits
+    const prevS = p.s;
+    p.s += p.speed * dt;
+
+    if (prevS < 500 && p.s >= 500 && p.split1 === null) {
+      p.split1 = raceElapsed;
+      p.bannerText = 'SPLIT 1 — ' + formatRaceTime(raceElapsed);
+      p.bannerSub = Math.round(p.speed * 3.6) + ' KM/H';
+      p.bannerTimer = 1.8;
+      Sound.split();
+    }
+    if (prevS < 950 && p.s >= 950 && p.split2 === null) {
+      p.split2 = raceElapsed;
+      p.bannerText = 'SPLIT 2 — ' + formatRaceTime(raceElapsed);
+      p.bannerSub = Math.round(p.speed * 3.6) + ' KM/H';
+      p.bannerTimer = 1.8;
+      Sound.split();
+    }
+
+    // Finish Line!
+    if (prevS < TRACK_LENGTH && p.s >= TRACK_LENGTH && !p.finished) {
+      p.finished = true;
+      // Interpolate exact sub-frame finish time
+      const frac = (TRACK_LENGTH - prevS) / Math.max(0.001, p.s - prevS);
+      p.finishTime = Math.max(0.01, raceElapsed - dt * (1 - frac));
+      const finishedCount = players.filter(pl => pl.finished).length;
+      p.finishOrder = finishedCount;
+      p.bannerText = numPlayers === 2 ? (finishedCount === 1 ? '1ST ACROSS THE LINE!' : 'FINISHED!') : 'FINISH!';
+      p.bannerSub = formatRaceTime(p.finishTime);
+      p.bannerTimer = 4.0;
+      Sound.finishFanfare();
+
+      // If 2P and first player finished, start grace timer for rival
+      if (numPlayers === 2 && finishedCount === 1 && graceTimer < 0) {
+        graceTimer = Math.min(GRACE_FINISH_TIME, globalTimer);
+      }
+    }
+
+    // Smooth Chase Camera
+    p.camPhi += (p.phi * 0.52 - p.camPhi) * Math.min(1, dt * 7.5);
+    p.camRoll += (p.phi * 0.36 - p.camRoll) * Math.min(1, dt * 7.5);
+  }
+
+  // =========================================================================
+  // SCORING & SLOP.FINISH
+  // =========================================================================
+  function computePlayerScore(p) {
+    const optPct = p.racingFrames > 0 ? Math.round((p.optimalFrames / p.racingFrames) * 100) : 0;
+    const pushBonus = Math.round(p.pushPower * 400);
+    if (p.finished) {
+      const timePts = Math.round(Math.max(0, (MAX_MATCH_TIME - p.finishTime) * 120));
+      const linePts = Math.round(optPct * 12);
+      const cleanPts = p.crashes === 0 ? 800 : Math.max(0, 400 - p.crashes * 200);
+      const winBonus = (numPlayers === 2 && p.finishOrder === 1) ? 500 : 0;
+      const total = timePts + linePts + cleanPts + pushBonus + winBonus;
+      p.score = total;
+      p.scoreBreakdown = { timePts, linePts, cleanPts, pushBonus, winBonus, optPct };
+    } else {
+      const distPct = Math.min(0.99, p.s / TRACK_LENGTH);
+      const distPts = Math.round(distPct * 3200);
+      const linePts = Math.round(optPct * 6);
+      const total = distPts + linePts + Math.round(pushBonus * 0.5);
+      p.score = total;
+      p.scoreBreakdown = { timePts: distPts, linePts, cleanPts: 0, pushBonus: Math.round(pushBonus * 0.5), winBonus: 0, optPct, dnf: true };
+    }
+  }
+
+  function finalizeMatch(reason) {
+    if (gameState === 'FINISHED') return;
+    gameState = 'FINISHED';
+    finishLockout = 1.25;
+    Sound.updateContinuous(0, 0, 0, false);
+
+    players.forEach(computePlayerScore);
+
+    let winnerIndex = 0;
+    if (numPlayers === 2) {
+      if (players[0].score > players[1].score) winnerIndex = 0;
+      else if (players[1].score > players[0].score) winnerIndex = 1;
+      else winnerIndex = null; // Exact tie
+    }
+
+    let summary = '';
+    if (numPlayers === 1) {
+      const p = players[0];
+      summary = p.finished
+        ? `Finished in ${formatRaceTime(p.finishTime)} (${Math.round(p.topSpeed * 3.6)} km/h top, ${p.crashes} fly-outs)`
+        : `DNF at ${Math.round(p.s)}m / ${TRACK_LENGTH}m (${reason})`;
+    } else {
+      const p0 = players[0], p1 = players[1];
+      const t0 = p0.finished ? formatRaceTime(p0.finishTime) : `${Math.round(p0.s)}m`;
+      const t1 = p1.finished ? formatRaceTime(p1.finishTime) : `${Math.round(p1.s)}m`;
+      const winText = winnerIndex === null ? 'Tie' : `${players[winnerIndex].name} wins`;
+      summary = `${winText} — ${p0.name}: ${t0} (${p0.score}) vs ${p1.name}: ${t1} (${p1.score})`;
+    }
+
+    const payload = {
+      scores: players.map(p => ({ playerIndex: p.index, score: p.score })),
+      winnerIndex,
+      summary,
+    };
+    lastResultData = payload;
+
+    if (!finishCalled) {
+      finishCalled = true;
+      Slop.finish(payload);
+    }
+  }
+
+  // =========================================================================
+  // 3D CAMERA & VIEWPORT RENDERER
+  // =========================================================================
+  function buildCamera(s, phiCam, roll, shake, vpW, vpH, speed) {
+    const camS = Math.max(0, s - 6.8);
+    const lookS = Math.min((NUM_SAMPLES - 2) * DS, s + 26.0);
+    const stCam = Track.sample(camS);
+    const stLook = Track.sample(lookS);
+
+    const pos = Track.tubePoint(stCam, phiCam, 2.35);
+    const target = Track.tubePoint(stLook, phiCam * 0.45, 3.1);
+
+    // Subtle camera shake
+    if (shake > 0.01) {
+      const mag = shake * 0.22;
+      pos.x += (Math.random() - 0.5) * mag;
+      pos.y += (Math.random() - 0.5) * mag;
+    }
+
+    // Forward vector
+    let fx = target.x - pos.x;
+    let fy = target.y - pos.y;
+    let fz = target.z - pos.z;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+
+    // Base Right = normalize(worldUp x fwd) = (fz, 0, -fx)
+    let rx = fz, ry = 0, rz = -fx;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; ry /= rl; rz /= rl;
+
+    // Base Up = fwd x right
+    const ux = fy * rz - fz * ry;
+    const uy = fz * rx - fx * rz;
+    const uz = fx * ry - fy * rx;
+
+    // Apply bank roll
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const R = { x: cr * rx + sr * ux, y: cr * ry + sr * uy, z: cr * rz + sr * uz };
+    const U = { x: -sr * rx + cr * ux, y: -sr * ry + cr * uy, z: -sr * rz + cr * uz };
+    const F = { x: fx, y: fy, z: fz };
+
+    // Dynamic FOV stretch with speed
+    const speedFactor = Math.max(0, Math.min(1, (speed - 18) / 24));
+    const focal = Math.min(vpW, vpH) * (0.94 - speedFactor * 0.12);
+
+    return {
+      pos, R, U, F, focal,
+      cx: vpW * 0.5,
+      cy: vpH * 0.48,
+      yaw: Math.atan2(fx, fz),
+      pitch: Math.asin(Math.max(-1, Math.min(1, fy))),
+      roll,
+      camS,
+    };
+  }
+
+  function projectPoint(cam, wx, wy, wz) {
+    const dx = wx - cam.pos.x;
+    const dy = wy - cam.pos.y;
+    const dz = wz - cam.pos.z;
+    const cz = dx * cam.F.x + dy * cam.F.y + dz * cam.F.z;
+    if (cz < 0.7) return null;
+    const cx = dx * cam.R.x + dy * cam.R.y + dz * cam.R.z;
+    const cy = dx * cam.U.x + dy * cam.U.y + dz * cam.U.z;
+    const inv = cam.focal / cz;
+    return { x: cam.cx + cx * inv, y: cam.cy - cy * inv, z: cz, scale: inv };
+  }
+
+  function drawSkyAndMountains(cam, vpW, vpH) {
+    // Horizon Y shifts with camera pitch
+    const horizonY = vpH * 0.46 + cam.pitch * cam.focal * 0.95;
+
+    ctx.save();
+    // Subtle sky roll around viewport center
+    ctx.translate(vpW * 0.5, vpH * 0.5);
+    ctx.rotate(-cam.roll * 0.85);
+    ctx.translate(-vpW * 0.5, -vpH * 0.5);
+
+    const pad = Math.max(vpW, vpH) * 0.35;
+    const skyGrad = ctx.createLinearGradient(0, -pad, 0, horizonY + pad * 0.5);
+    skyGrad.addColorStop(0.0, '#071a38');
+    skyGrad.addColorStop(0.45, '#134678');
+    skyGrad.addColorStop(0.78, '#4ea8de');
+    skyGrad.addColorStop(0.94, '#b8e8ff');
+    skyGrad.addColorStop(1.0, '#ffe4c4');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(-pad, -pad, vpW + pad * 2, vpH + pad * 2);
+
+    // Alpine sun glow
+    const sunAngleDiff = normalizeAngle(0.55 - cam.yaw);
+    if (Math.abs(sunAngleDiff) < 1.3) {
+      const sx = vpW * 0.5 + sunAngleDiff * cam.focal * 0.9;
+      const sy = horizonY - vpH * 0.22;
+      const sg = ctx.createRadialGradient(sx, sy, 6, sx, sy, 140);
+      sg.addColorStop(0, 'rgba(255,252,230,0.95)');
+      sg.addColorStop(0.3, 'rgba(255,220,165,0.45)');
+      sg.addColorStop(1, 'rgba(255,210,160,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 140, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Parallax mountain layers
+    for (let layer = 0; layer < 2; layer++) {
+      const baseH = vpH * (layer === 0 ? 0.95 : 0.72);
+      const fillBody = layer === 0 ? '#1b3b64' : '#254e7a';
+      const fillSnow = layer === 0 ? '#d2ecff' : '#eef8ff';
+
+      for (let i = 0; i < Mountains.length; i++) {
+        const m = Mountains[i];
+        if (m.layer !== layer) continue;
+        const diff = normalizeAngle(m.angle - cam.yaw);
+        if (Math.abs(diff) > 1.45) continue;
+        const px = vpW * 0.5 + diff * cam.focal * (layer === 0 ? 0.85 : 1.0);
+        const halfW = m.width * cam.focal * (layer === 0 ? 1.05 : 0.9);
+        const peakH = m.height * baseH;
+        const baseY = horizonY + vpH * 0.16;
+        const topY = horizonY - peakH;
+
+        // Mountain silhouette
+        ctx.fillStyle = fillBody;
+        ctx.beginPath();
+        ctx.moveTo(px - halfW, baseY);
+        ctx.lineTo(px, topY);
+        ctx.lineTo(px + halfW, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Snow cap
+        const snowY = topY + peakH * m.snowLine;
+        const snowW = halfW * m.snowLine;
+        ctx.fillStyle = fillSnow;
+        ctx.beginPath();
+        ctx.moveTo(px, topY);
+        ctx.lineTo(px + snowW * 0.95, snowY);
+        ctx.lineTo(px + snowW * 0.25, snowY - peakH * 0.08);
+        ctx.lineTo(px - snowW * 0.2, snowY + peakH * 0.05);
+        ctx.lineTo(px - snowW * 0.9, snowY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Snowy valley floor below horizon
+    const valleyGrad = ctx.createLinearGradient(0, horizonY + 12, 0, vpH + pad);
+    valleyGrad.addColorStop(0, '#c8e4f7');
+    valleyGrad.addColorStop(0.4, '#8db9d8');
+    valleyGrad.addColorStop(1, '#3d6b8e');
+    ctx.fillStyle = valleyGrad;
+    ctx.fillRect(-pad, horizonY + 12, vpW + pad * 2, vpH + pad * 2);
+
+    ctx.restore();
+  }
+
+  function normalizeAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function renderViewport(vpX, vpY, vpW, vpH, focusPlayer, allPlayers, isAttract) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vpX, vpY, vpW, vpH);
+    ctx.clip();
+    ctx.translate(vpX, vpY);
+
+    const cam = buildCamera(
+      focusPlayer.s,
+      focusPlayer.camPhi,
+      focusPlayer.camRoll,
+      focusPlayer.shake,
+      vpW,
+      vpH,
+      focusPlayer.speed
+    );
+
+    // 1. Alpine Sky & Parallax Mountains
+    drawSkyAndMountains(cam, vpW, vpH);
+
+    // 2. Precompute visible 3D tube rings along forward sightline
+    const rings = [];
+    for (let r = 0; r < RING_OFFSETS.length; r++) {
+      const s = cam.camS + RING_OFFSETS[r];
+      if (s > (NUM_SAMPLES - 2) * DS) break;
+      const st = Track.sample(s);
+
+      // Project center first to cull behind-camera bends
+      const cProj = projectPoint(cam, st.x + st.Ux * 1.5, st.y + st.Uy * 1.5, st.z + st.Uz * 1.5);
+      if (!cProj) continue;
+
+      const verts = new Array(N_ARC + 1);
+      let validCount = 0;
+      for (let j = 0; j <= N_ARC; j++) {
+        const phi = -MAX_PHI + (j / N_ARC) * (MAX_PHI * 2);
+        const wp = Track.tubePoint(st, phi, 0);
+        const pr = projectPoint(cam, wp.x, wp.y, wp.z);
+        verts[j] = pr;
+        if (pr) validCount++;
+      }
+      if (validCount < N_ARC - 1) continue;
+
+      // Outer snow coping lips (left & right rim thickness)
+      const lipL = Track.tubePoint(st, -MAX_PHI, 0);
+      const lipR = Track.tubePoint(st,  MAX_PHI, 0);
+      const outerL = projectPoint(cam, lipL.x - st.Rx * 1.25 - st.Ux * 0.45, lipL.y - st.Ry * 1.25 - st.Uy * 0.45, lipL.z - st.Rz * 1.25 - st.Uz * 0.45);
+      const outerR = projectPoint(cam, lipR.x + st.Rx * 1.25 - st.Ux * 0.45, lipR.y + st.Ry * 1.25 - st.Uy * 0.45, lipR.z + st.Rz * 1.25 - st.Uz * 0.45);
+
+      // Optimal racing line ribbon edges
+      const optL = Track.tubePoint(st, st.phiOpt - 0.145, 0.03);
+      const optR = Track.tubePoint(st, st.phiOpt + 0.145, 0.03);
+      const pOptL = projectPoint(cam, optL.x, optL.y, optL.z);
+      const pOptR = projectPoint(cam, optR.x, optR.y, optR.z);
+
+      // Center guide rail dots
+      const gL = Track.tubePoint(st, -0.14, 0.02);
+      const gR = Track.tubePoint(st,  0.14, 0.02);
+      const pGL = projectPoint(cam, gL.x, gL.y, gL.z);
+      const pGR = projectPoint(cam, gR.x, gR.y, gR.z);
+
+      rings.push({ s, st, verts, outerL, outerR, pOptL, pOptR, pGL, pGR, cz: cProj.z });
+    }
+
+    // Index trackside props & gantries visible in [minS, maxS]
+    const minS = rings.length > 0 ? rings[0].s : 0;
+    const maxS = rings.length > 0 ? rings[rings.length - 1].s : 0;
+
+    // 3. Draw Back-to-Front (Painter's Algorithm)
+    for (let r = rings.length - 2; r >= 0; r--) {
+      const far = rings[r + 1];
+      const near = rings[r];
+      const band = Math.floor(near.s / 6.0) % 2;
+      const fog = Math.max(0, Math.min(0.62, (near.cz - 75) / 210));
+      const inTunnel = near.st.inTunnel;
+
+      // Draw trackside props sitting between near.s and far.s
+      for (let pi = 0; pi < Track.props.length; pi++) {
+        const prp = Track.props[pi];
+        if (prp.s >= near.s && prp.s < far.s) {
+          drawTrackProp(cam, prp);
+        }
+      }
+
+      // Draw outer snow-bank coping shoulders (gives solid 3D chute silhouette!)
+      if (near.outerL && far.outerL && near.verts[0] && far.verts[0]) {
+        ctx.fillStyle = band ? '#d7eefc' : '#c0e1f5';
+        fillQuad(near.outerL, near.verts[0], far.verts[0], far.outerL);
+      }
+      if (near.outerR && far.outerR && near.verts[N_ARC] && far.verts[N_ARC]) {
+        ctx.fillStyle = band ? '#e8f6ff' : '#d2eaf8';
+        fillQuad(near.verts[N_ARC], near.outerR, far.outerR, far.verts[N_ARC]);
+      }
+
+      // Draw U-chute ice facets
+      for (let j = 0; j < N_ARC; j++) {
+        const n0 = near.verts[j], n1 = near.verts[j + 1];
+        const f0 = far.verts[j],  f1 = far.verts[j + 1];
+        if (!n0 || !n1 || !f0 || !f1) continue;
+
+        const isDangerRim = (j === 0 || j === N_ARC - 1);
+        const isFinishBand = near.s >= TRACK_LENGTH - 6 && near.s <= TRACK_LENGTH + 6;
+
+        if (isFinishBand) {
+          ctx.fillStyle = ((j + band) % 2 === 0) ? '#ffffff' : '#111827';
+        } else if (isDangerRim) {
+          // Crisp red & white alpine danger lip stripes!
+          ctx.fillStyle = band === 0 ? '#ef233c' : '#f8fafc';
+        } else {
+          // Directional specular ice shading across the U-curve
+          const phiNorm = (j + 0.5) / N_ARC; // 0 = left wall, 0.5 = floor, 1 = right wall
+          const sunLit = 0.65 + 0.35 * phiNorm;
+          const stripe = band === 0 ? 1.0 : 0.935;
+          let rCol, gCol, bCol;
+          if (inTunnel) {
+            rCol = Math.round((85 + 65 * sunLit) * stripe);
+            gCol = Math.round((165 + 60 * sunLit) * stripe);
+            bCol = Math.round((225 + 30 * sunLit) * stripe);
+          } else {
+            rCol = Math.round((152 + 88 * sunLit) * stripe);
+            gCol = Math.round((206 + 44 * sunLit) * stripe);
+            bCol = Math.round((238 + 17 * sunLit) * stripe);
+          }
+          // Distance atmospheric blend
+          if (fog > 0) {
+            rCol = Math.round(rCol + (195 - rCol) * fog);
+            gCol = Math.round(gCol + (225 - gCol) * fog);
+            bCol = Math.round(bCol + (245 - bCol) * fog);
+          }
+          ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+        }
+
+        fillQuad(n0, n1, f1, f0);
+      }
+
+      // Subtle icy rib line between rings for sharp 3D depth perception
+      if (near.cz < 95 && near.verts[0] && near.verts[N_ARC]) {
+        ctx.strokeStyle = inTunnel ? 'rgba(180,240,255,0.28)' : 'rgba(60,130,185,0.16)';
+        ctx.lineWidth = near.cz < 25 ? 1.5 : 1;
+        ctx.beginPath();
+        let startedPath = false;
+        for (let j = 0; j <= N_ARC; j++) {
+          const v = near.verts[j];
+          if (!v) continue;
+          if (!startedPath) { ctx.moveTo(v.x, v.y); startedPath = true; }
+          else ctx.lineTo(v.x, v.y);
+        }
+        ctx.stroke();
+      }
+
+      // Painted Olympic center ice rails
+      if (near.pGL && far.pGL && near.pGR && far.pGR && near.cz < 120) {
+        ctx.strokeStyle = 'rgba(20, 95, 165, 0.34)';
+        ctx.lineWidth = Math.max(1, 2.6 - near.cz * 0.02);
+        ctx.beginPath();
+        ctx.moveTo(near.pGL.x, near.pGL.y); ctx.lineTo(far.pGL.x, far.pGL.y);
+        ctx.moveTo(near.pGR.x, near.pGR.y); ctx.lineTo(far.pGR.x, far.pGR.y);
+        ctx.stroke();
+      }
+
+      // Glowing Optimal Racing Line Ribbon!
+      if (near.pOptL && near.pOptR && far.pOptL && far.pOptR) {
+        const locked = !isAttract && focusPlayer.onOptimal;
+        const alpha = Math.max(0.15, 0.72 * (1 - fog));
+        ctx.fillStyle = locked
+          ? (band === 0 ? `rgba(255, 224, 71, ${alpha})` : `rgba(0, 245, 212, ${alpha * 0.85})`)
+          : (band === 0 ? `rgba(0, 238, 255, ${alpha * 0.75})` : `rgba(56, 189, 248, ${alpha * 0.42})`);
+        fillQuad(near.pOptL, near.pOptR, far.pOptR, far.pOptL);
+      }
+
+      // Crystal Ice Tunnel overhead frozen ribs!
+      if (inTunnel && band === 0 && near.cz < 165) {
+        drawTunnelArch(cam, near.st, near.cz);
+      }
+
+      // Overhead Gantries (Load-In, Split 1, Split 2, Finish)
+      for (let gi = 0; gi < Track.gantries.length; gi++) {
+        const g = Track.gantries[gi];
+        if (g.s >= near.s && g.s < far.s) {
+          drawGantry(cam, g);
+        }
+      }
+
+      // Render any sleds located within [near.s, far.s) for exact 3D depth occlusion!
+      if (!isAttract) {
+        for (let pi = 0; pi < allPlayers.length; pi++) {
+          const pl = allPlayers[pi];
+          if (pl.s >= near.s && pl.s < far.s) {
+            drawSled3D(cam, pl, pl === focusPlayer, focusPlayer);
+          }
+        }
+      }
+    }
+
+    // Ensure focus player's sled is always drawn if closer than ring[0]
+    if (!isAttract && (rings.length === 0 || focusPlayer.s < rings[0].s)) {
+      drawSled3D(cam, focusPlayer, true, focusPlayer);
+    }
+
+    // 4. Local Screen-Space Particles (ice mist, orange brake sparks, crash snow)
+    if (!isAttract) {
+      drawParticles(focusPlayer, vpW, vpH);
+    }
+
+    // 5. High-Speed Edge Lines & Red Danger Vignette
+    if (!isAttract) {
+      drawScreenFX(focusPlayer, vpW, vpH);
+    }
+
+    ctx.restore();
+  }
+
+  function fillQuad(a, b, c, d) {
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawTunnelArch(cam, st, cz) {
+    const steps = 8;
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      // Sweep over the top ceiling from -MAX_PHI through PI to +MAX_PHI
+      const t = i / steps;
+      const ang = -MAX_PHI - t * (Math.PI * 2 - MAX_PHI * 2);
+      const wp = Track.tubePoint(st, ang, -0.35);
+      const pr = projectPoint(cam, wp.x, wp.y, wp.z);
+      if (pr) pts.push(pr);
+    }
+    if (pts.length < 4) return;
+    ctx.strokeStyle = `rgba(140, 232, 255, ${Math.max(0.2, 0.85 - cz / 190)})`;
+    ctx.lineWidth = Math.max(2, 220 / cz);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
+
+  function drawGantry(cam, gantry) {
+    const st = Track.sample(gantry.s);
+    const lBase = Track.tubePoint(st, -MAX_PHI, 0);
+    const rBase = Track.tubePoint(st,  MAX_PHI, 0);
+    const h = 4.2;
+    const lTop = { x: lBase.x + st.Ux * h, y: lBase.y + st.Uy * h, z: lBase.z + st.Uz * h };
+    const rTop = { x: rBase.x + st.Ux * h, y: rBase.y + st.Uy * h, z: rBase.z + st.Uz * h };
+    const lBot = { x: lBase.x + st.Ux * (h - 1.35), y: lBase.y + st.Uy * (h - 1.35), z: lBase.z + st.Uz * (h - 1.35) };
+    const rBot = { x: rBase.x + st.Ux * (h - 1.35), y: rBase.y + st.Uy * (h - 1.35), z: rBase.z + st.Uz * (h - 1.35) };
+
+    const pLB = projectPoint(cam, lBase.x, lBase.y, lBase.z);
+    const pRB = projectPoint(cam, rBase.x, rBase.y, rBase.z);
+    const pLT = projectPoint(cam, lTop.x, lTop.y, lTop.z);
+    const pRT = projectPoint(cam, rTop.x, rTop.y, rTop.z);
+    const pLBo = projectPoint(cam, lBot.x, lBot.y, lBot.z);
+    const pRBo = projectPoint(cam, rBot.x, rBot.y, rBot.z);
+    if (!pLB || !pRB || !pLT || !pRT || !pLBo || !pRBo) return;
+
+    // Steel side posts
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = Math.max(2, Math.min(12, pLB.scale * 0.25));
+    ctx.beginPath();
+    ctx.moveTo(pLB.x, pLB.y); ctx.lineTo(pLT.x, pLT.y);
+    ctx.moveTo(pRB.x, pRB.y); ctx.lineTo(pRT.x, pRT.y);
+    ctx.stroke();
+
+    // Overhead banner board
+    ctx.fillStyle = gantry.accent;
+    fillQuad(pLT, pRT, pRBo, pLBo);
+    ctx.strokeStyle = gantry.color;
+    ctx.lineWidth = Math.max(1.5, Math.min(5, pLT.scale * 0.08));
+    ctx.stroke();
+
+    // Banner text
+    const mx = (pLT.x + pRT.x + pLBo.x + pRBo.x) * 0.25;
+    const my = (pLT.y + pRT.y + pLBo.y + pRBo.y) * 0.25;
+    const bw = Math.hypot(pRT.x - pLT.x, pRT.y - pLT.y);
+    if (bw > 48) {
+      const ang = Math.atan2(pRT.y - pLT.y, pRT.x - pLT.x);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(ang);
+      ctx.fillStyle = gantry.color;
+      ctx.font = `900 ${Math.max(10, Math.min(44, Math.round(bw * 0.13)))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(gantry.label, 0, 1);
+      ctx.restore();
+    }
+  }
+
+  function drawTrackProp(cam, prp) {
+    const st = Track.sample(prp.s);
+    const rim = Track.tubePoint(st, prp.side * MAX_PHI, 0);
+    const bx = rim.x + st.Rx * (prp.side * prp.offset);
+    const by = rim.y + st.Ry * (prp.side * prp.offset);
+    const bz = rim.z + st.Rz * (prp.side * prp.offset);
+    const base = projectPoint(cam, bx, by, bz);
+    if (!base || base.z > 210) return;
+
+    const s = base.scale;
+    if (prp.type === 'pine') {
+      const h = Math.min(460, (5.0 * prp.scale) * s);
+      const w = Math.min(155, (1.65 * prp.scale) * s);
+      if (h < 4) return;
+      // Trunk
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(base.x - w * 0.14, base.y - h * 0.22, w * 0.28, h * 0.25);
+      // Pine foliage tiers
+      ctx.fillStyle = '#113c30';
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y - h);
+      ctx.lineTo(base.x - w, base.y - h * 0.18);
+      ctx.lineTo(base.x + w, base.y - h * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      // Snow cap on pine
+      ctx.fillStyle = '#e5f5ff';
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y - h);
+      ctx.lineTo(base.x - w * 0.45, base.y - h * 0.62);
+      ctx.lineTo(base.x + w * 0.45, base.y - h * 0.62);
+      ctx.closePath();
+      ctx.fill();
+    } else if (prp.type === 'chevron') {
+      // Flashing high-contrast turn chevron sign on outer rim!
+      const h = 2.0 * s;
+      const w = 1.65 * s;
+      if (h < 5) return;
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(base.x - w * 0.5, base.y - h * 1.15, w, h * 0.85);
+      ctx.fillStyle = '#ffbe0b';
+      ctx.font = `900 ${Math.max(8, Math.round(h * 0.58))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(prp.dir > 0 ? '>>' : '<<', base.x, base.y - h * 0.72);
+    } else if (prp.type === 'banner') {
+      const h = 3.2 * s;
+      const w = 0.85 * s;
+      if (h < 5) return;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = Math.max(1, s * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - h);
+      ctx.stroke();
+      ctx.fillStyle = prp.color;
+      ctx.fillRect(base.x, base.y - h, prp.side * -w, h * 0.45);
+    }
+  }
+
+  function drawSled3D(cam, p, isSelf, focusPlayer) {
+    const st = Track.sample(p.s);
+
+    // If wiping out, launch sled up & outward over the rim in a tumble!
+    let extraR = 0, extraU = 0.26, tumbleAngle = 0;
+    if (p.wipeoutTimer > 0) {
+      const t = 1 - p.wipeoutTimer / 1.65;
+      extraR = p.wipeoutSide * (1.2 + t * 4.5);
+      extraU = 0.6 + Math.sin(t * Math.PI) * 3.8;
+      tumbleAngle = t * Math.PI * 5 * p.wipeoutSide;
+    }
+
+    const wp = Track.tubePoint(st, p.phi, 0.16);
+    const sx = wp.x + st.Rx * extraR + st.Ux * extraU;
+    const sy = wp.y + st.Ry * extraR + st.Uy * extraU;
+    const sz = wp.z + st.Rz * extraR + st.Uz * extraU;
+    const pr = projectPoint(cam, sx, sy, sz);
+    if (!pr || pr.z > 190) return;
+
+    const sc = pr.scale;
+    const w = sc * 1.18;
+    const h = sc * 0.76;
+    if (w < 4) return;
+
+    // Blink during post-crash stabilization
+    if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 14) % 2 === 0) return;
+
+    // Sled visual roll relative to camera roll
+    const sledAngle = -(p.phi - cam.roll) + p.steerSmooth * 0.14 + tumbleAngle;
+
+    ctx.save();
+    ctx.translate(pr.x, pr.y);
+    ctx.rotate(sledAngle);
+
+    // Drop shadow on ice
+    if (p.wipeoutTimer <= 0) {
+      ctx.fillStyle = 'rgba(7, 25, 48, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(0, h * 0.34, w * 0.68, h * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Steel twin runners + glowing ice trail
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-w * 0.44, h * 0.14, w * 0.11, h * 0.24);
+    ctx.fillRect( w * 0.33, h * 0.14, w * 0.11, h * 0.24);
+
+    // Rear brake rake glow when braking!
+    if (p.braking) {
+      ctx.fillStyle = '#ff6b00';
+      ctx.fillRect(-w * 0.32, h * 0.20, w * 0.64, h * 0.16);
+      ctx.fillStyle = '#fff066';
+      ctx.fillRect(-w * 0.24, h * 0.24, w * 0.48, h * 0.08);
+    }
+
+    // Optimal-line aura around hull
+    if (p.onOptimal && p.wipeoutTimer <= 0) {
+      ctx.strokeStyle = 'rgba(255, 232, 90, 0.85)';
+      ctx.lineWidth = Math.max(2, w * 0.06);
+      ctx.beginPath();
+      ctx.ellipse(0, -h * 0.04, w * 0.62, h * 0.46, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Streamlined aerodynamic bobsleigh cowling (player color!)
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.54, h * 0.16);
+    ctx.quadraticCurveTo(-w * 0.56, -h * 0.46, 0, -h * 0.54);
+    ctx.quadraticCurveTo( w * 0.56, -h * 0.46, w * 0.54, h * 0.16);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp metallic highlight & racing stripe
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.12, h * 0.12);
+    ctx.lineTo(-w * 0.07, -h * 0.50);
+    ctx.lineTo( w * 0.07, -h * 0.50);
+    ctx.lineTo( w * 0.12, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cockpit interior dark cutout
+    ctx.fillStyle = '#091526';
+    ctx.beginPath();
+    ctx.ellipse(0, -h * 0.14, w * 0.34, h * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crew helmets (bobbing during push-start, ducking low during Aero Tuck!)
+    const tuckDrop = p.tucking ? h * 0.13 : 0;
+    const pushBob = p.pushPhase ? Math.sin(performance.now() * 0.025) * h * 0.12 : 0;
+    // Pilot helmet (front)
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.34 + tuckDrop, w * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    // Brakeman helmet (rear)
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.22 + tuckDrop + pushBob, w * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    // Visor sheen
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-w * 0.10, -h * 0.27 + tuckDrop + pushBob, w * 0.20, h * 0.08);
+
+    // Side cowling rim stroke
+    ctx.strokeStyle = 'rgba(15,23,42,0.7)';
+    ctx.lineWidth = Math.max(1.2, w * 0.03);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.54, h * 0.16);
+    ctx.quadraticCurveTo(-w * 0.56, -h * 0.46, 0, -h * 0.54);
+    ctx.quadraticCurveTo( w * 0.56, -h * 0.46, w * 0.54, h * 0.16);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Floating rival marker above opponent sled in 2P split-screen once separated!
+    const distDiff = focusPlayer ? Math.abs(p.s - focusPlayer.s) : 10;
+    if (!isSelf && distDiff > 3.5 && pr.z > 2 && pr.z < 175) {
+      ctx.save();
+      const tagY = pr.y - h * 1.15 - 12;
+      ctx.fillStyle = p.color;
+      ctx.strokeStyle = '#06101f';
+      ctx.lineWidth = 3;
+      ctx.font = '900 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeText(p.name, pr.x, tagY);
+      ctx.fillText(p.name, pr.x, tagY);
+      ctx.beginPath();
+      ctx.moveTo(pr.x, tagY + 11);
+      ctx.lineTo(pr.x - 6, tagY + 4);
+      ctx.lineTo(pr.x + 6, tagY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawParticles(p, vpW, vpH) {
+    const ox = vpW * 0.5;
+    const oy = vpH * 0.78;
+    for (let i = 0; i < p.particles.length; i++) {
+      const pt = p.particles[i];
+      const a = Math.max(0, Math.min(1, pt.life / 0.35));
+      if (pt.type === 'brake') ctx.fillStyle = `rgba(255, 175, 45, ${a})`;
+      else if (pt.type === 'danger') ctx.fillStyle = `rgba(255, 60, 80, ${a})`;
+      else if (pt.type === 'snow') ctx.fillStyle = `rgba(245, 252, 255, ${a})`;
+      else ctx.fillStyle = `rgba(185, 240, 255, ${a * 0.75})`;
+      ctx.fillRect(ox + pt.x, oy + pt.y, pt.size, pt.size);
+    }
+  }
+
+  function drawScreenFX(p, vpW, vpH) {
+    // Speed lines above 105 km/h
+    const kmh = p.speed * 3.6;
+    if (kmh > 102 && p.wipeoutTimer <= 0) {
+      const intensity = Math.min(1, (kmh - 102) / 48);
+      ctx.save();
+      ctx.strokeStyle = p.onOptimal
+        ? `rgba(255, 232, 110, ${intensity * 0.32})`
+        : `rgba(210, 245, 255, ${intensity * 0.25})`;
+      ctx.lineWidth = 2;
+      const now = performance.now() * 0.012;
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + Math.sin(now + i) * 0.06;
+        const r1 = Math.min(vpW, vpH) * (0.37 + ((now * 3 + i * 17) % 10) * 0.015);
+        const r2 = Math.max(vpW, vpH) * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(vpW * 0.5 + Math.cos(ang) * r1, vpH * 0.5 + Math.sin(ang) * r1);
+        ctx.lineTo(vpW * 0.5 + Math.cos(ang) * r2, vpH * 0.5 + Math.sin(ang) * r2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Red danger wall vignette
+    if (p.dangerLevel > 0.05) {
+      const a = p.dangerLevel * 0.42;
+      const grad = ctx.createRadialGradient(vpW * 0.5, vpH * 0.5, vpW * 0.28, vpW * 0.5, vpH * 0.5, vpW * 0.65);
+      grad.addColorStop(0, 'rgba(239, 35, 60, 0)');
+      grad.addColorStop(1, `rgba(239, 35, 60, ${a})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, vpW, vpH);
+    }
+  }
+
+  // =========================================================================
+  // COUCH-READABLE TV HUD (3 METERS AWAY AT 1080P)
+  // =========================================================================
+  function drawPlayerHUD(p, vpX, vpY, vpW, vpH, isSplit) {
+    ctx.save();
+    ctx.translate(vpX, vpY);
+    const pad = isSplit ? 18 : 30;
+    const kmh = Math.round(p.speed * 3.6);
+
+    // Player badge (mirrored to outer edge in 2P so it never collides with top-center global timer!)
+    const badgeW = isSplit ? 204 : 250;
+    const isRightAligned = isSplit && p.index === 1;
+    const badgeX = isRightAligned ? (vpW - badgeW - pad) : pad;
+    drawRoundedRect(badgeX, pad, badgeW, 52, 10, 'rgba(6, 16, 31, 0.82)', p.color, 3);
+    if (isRightAligned) {
+      ctx.fillStyle = '#e2f1ff';
+      ctx.font = '800 20px monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${Math.min(TRACK_LENGTH, Math.round(p.s))}m`, badgeX + 14, pad + 27);
+
+      ctx.fillStyle = p.color;
+      ctx.font = '900 24px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(p.name, badgeX + badgeW - 14, pad + 27);
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.font = `900 ${isSplit ? 24 : 28}px system-ui, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p.name, badgeX + 16, pad + 27);
+
+      ctx.fillStyle = '#e2f1ff';
+      ctx.font = `800 ${isSplit ? 20 : 22}px monospace`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${Math.min(TRACK_LENGTH, Math.round(p.s))}m`, badgeX + badgeW - 14, pad + 27);
+    }
+
+    // Speedometer + G-Force (bottom-left of viewport)
+    const spW = isSplit ? 215 : 260;
+    const spH = isSplit ? 96 : 110;
+    const spY = vpH - spH - pad;
+    drawRoundedRect(pad, spY, spW, spH, 12, 'rgba(6, 16, 31, 0.80)', p.braking ? '#ff6b00' : (p.onOptimal ? '#ffe047' : 'rgba(148, 210, 255, 0.45)'), 3);
+
+    ctx.fillStyle = p.braking ? '#ff8c33' : (p.onOptimal ? '#ffe047' : '#ffffff');
+    ctx.font = `900 ${isSplit ? 46 : 56}px monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(String(kmh).padStart(3, ' '), pad + 14, spY + 10);
+
+    ctx.fillStyle = '#94c5e8';
+    ctx.font = `800 ${isSplit ? 17 : 20}px system-ui, sans-serif`;
+    ctx.fillText('KM/H', pad + (isSplit ? 115 : 138), spY + (isSplit ? 34 : 42));
+
+    // G-Force & Status pill inside speed box
+    ctx.fillStyle = p.gForce > 2.4 ? '#ff4d6d' : '#7dd3fc';
+    ctx.font = `800 ${isSplit ? 17 : 19}px monospace`;
+    ctx.fillText(`${p.gForce.toFixed(1)}G`, pad + 16, spY + spH - 28);
+
+    const statusLabel = p.braking ? 'BRAKE!' : (p.onOptimal ? 'PURE LINE!' : (p.tucking ? 'AERO TUCK' : 'GLIDE'));
+    ctx.fillStyle = p.braking ? '#ff8c33' : (p.onOptimal ? '#ffe047' : (p.tucking ? '#00f5d4' : '#94a3b8'));
+    ctx.textAlign = 'right';
+    ctx.fillText(statusLabel, pad + spW - 14, spY + spH - 28);
+
+    // Wall Bank Gauge (bottom-right of viewport) — visually shows sled position inside U-chute + optimal target!
+    const gw = isSplit ? 200 : 250;
+    const gh = isSplit ? 84 : 96;
+    const gx = vpW - gw - pad;
+    const gy = vpH - gh - pad;
+    drawRoundedRect(gx, gy, gw, gh, 12, 'rgba(6, 16, 31, 0.80)', p.dangerLevel > 0.1 ? '#ef233c' : 'rgba(148, 210, 255, 0.45)', 3);
+
+    const st = Track.sample(p.s);
+    const barX = gx + 18, barY = gy + 44, barW = gw - 36, barH = 16;
+    // Danger ends
+    ctx.fillStyle = '#ef233c';
+    ctx.fillRect(barX, barY, barW, barH);
+    // Safe ice middle
+    const safeFrac = DANGER_ANGLE / LIP_ANGLE;
+    const safeW = barW * safeFrac;
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(barX + (barW - safeW) * 0.5, barY, safeW, barH);
+
+    // Optimal target zone on gauge
+    const optPos = barX + barW * (0.5 + (st.phiOpt / (LIP_ANGLE * 2)));
+    ctx.fillStyle = p.onOptimal ? '#ffe047' : '#00e5ff';
+    ctx.fillRect(optPos - 10, barY - 3, 20, barH + 6);
+
+    // Current sled pip on gauge
+    const sledNorm = Math.max(-1, Math.min(1, p.phi / LIP_ANGLE));
+    const sledX = barX + barW * (0.5 + sledNorm * 0.5);
+    ctx.fillStyle = p.color;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(sledX, barY + barH * 0.5, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `800 ${isSplit ? 14 : 16}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('LINE & WALL BALANCE', gx + gw * 0.5, gy + 10);
+
+    // Sharp Corner Warning Badge (center-upper when approaching Hairpin!)
+    if (gameState === 'RACING' && !p.pushPhase && !p.finished && st.warnDir !== 0 && p.wipeoutTimer <= 0) {
+      const blink = Math.floor(performance.now() / 160) % 2 === 0;
+      const wCol = st.warnSeverity >= 2 ? (blink ? '#ef233c' : '#ffbe0b') : '#ffbe0b';
+      const bw = isSplit ? 270 : 340;
+      const bx = vpW * 0.5 - bw * 0.5;
+      const by = isSplit ? 96 : 108;
+      drawRoundedRect(bx, by, bw, 56, 12, 'rgba(15, 23, 42, 0.88)', wCol, 4);
+      ctx.fillStyle = wCol;
+      ctx.font = `900 ${isSplit ? 24 : 30}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const arrow = st.warnDir > 0 ? 'HAIRPIN RIGHT >>>' : '<<< HAIRPIN LEFT';
+      ctx.fillText(arrow, vpW * 0.5, by + 28);
+    }
+
+    // Wall Danger Flash
+    if (p.dangerLevel > 0.3 && p.wipeoutTimer <= 0 && !p.finished) {
+      ctx.fillStyle = '#ff3355';
+      ctx.strokeStyle = '#06101f';
+      ctx.lineWidth = 6;
+      ctx.font = `900 ${isSplit ? 34 : 44}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeText('WALL! BRAKE NOW!', vpW * 0.5, vpH * 0.34);
+      ctx.fillText('WALL! BRAKE NOW!', vpW * 0.5, vpH * 0.34);
+    }
+
+    // Push-Start Meter (positioned cleanly below 3D LOAD IN arch, styled in player color)
+    if (gameState === 'RACING' && p.pushPhase) {
+      const mw = isSplit ? 310 : 440;
+      const mx = vpW * 0.5 - mw * 0.5;
+      const my = vpH * 0.53;
+      drawRoundedRect(mx, my, mw, 90, 14, 'rgba(6, 16, 31, 0.90)', p.color, 3.5);
+      ctx.fillStyle = '#ffe047';
+      ctx.font = `900 ${isSplit ? 22 : 28}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const keyTxt = p.index === 0 ? 'MASH A / SPACE!' : 'MASH A / ENTER!';
+      ctx.fillText(keyTxt, vpW * 0.5, my + 12);
+
+      // Bar
+      const bx = mx + 20, by = my + 52, bw = mw - 40, bh = 22;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(bx, by, bw, bh);
+      const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+      grad.addColorStop(0, p.color);
+      grad.addColorStop(0.6, '#ffe047');
+      grad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = grad;
+      ctx.fillRect(bx, by, bw * p.pushPower, bh);
+    }
+
+    // Section / Event Banner
+    if (p.bannerTimer > 0 && p.bannerText) {
+      const alpha = Math.min(1, p.bannerTimer * 1.8);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const yPos = p.wipeoutTimer > 0 ? vpH * 0.42 : (isSplit ? 172 : 185);
+      ctx.font = `900 ${isSplit ? 30 : 42}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(6, 16, 31, 0.92)';
+      ctx.strokeText(p.bannerText, vpW * 0.5, yPos);
+      ctx.fillStyle = p.wipeoutTimer > 0 ? '#ff4d6d' : '#ffffff';
+      ctx.fillText(p.bannerText, vpW * 0.5, yPos);
+      if (p.bannerSub) {
+        ctx.font = `800 ${isSplit ? 18 : 22}px system-ui, sans-serif`;
+        ctx.strokeText(p.bannerSub, vpW * 0.5, yPos + (isSplit ? 30 : 38));
+        ctx.fillStyle = '#ffe047';
+        ctx.fillText(p.bannerSub, vpW * 0.5, yPos + (isSplit ? 30 : 38));
+      }
+      ctx.restore();
+    }
+
+    // Fly-out crash counter pill (stacked cleanly beneath player badge on outer edge)
+    if (p.crashes > 0) {
+      const cw = isSplit ? 132 : 150;
+      const cxOut = isRightAligned ? (vpW - cw - pad) : pad;
+      const cyOut = pad + 62;
+      drawRoundedRect(cxOut, cyOut, cw, 40, 10, 'rgba(6, 16, 31, 0.82)', '#ef233c', 2.5);
+      ctx.fillStyle = '#ff6b7a';
+      ctx.font = `800 ${isSplit ? 16 : 18}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`OUTS: ${p.crashes}`, cxOut + cw * 0.5, cyOut + 20);
+    }
+
+    ctx.restore();
+  }
+
+  function drawGlobalHUD(W, H) {
+    // Top-center shared Slopathlon 2:00 Countdown + Race Time + Progress Bar
+    const boxW = numPlayers === 2 ? 320 : 340;
+    const boxH = 74;
+    const bx = W * 0.5 - boxW * 0.5;
+    const by = 14;
+    const urgent = globalTimer < 15.0 || (graceTimer > 0 && graceTimer < 6.0);
+    drawRoundedRect(bx, by, boxW, boxH, 14, 'rgba(6, 16, 31, 0.88)', urgent ? '#ef233c' : '#38bdf8', 3);
+
+    // Left side: Race Run Time
+    ctx.fillStyle = '#94c5e8';
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('RUN TIME', bx + boxW * 0.27, by + 9);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 28px monospace';
+    ctx.fillText(formatRaceTime(raceElapsed), bx + boxW * 0.27, by + 26);
+
+    // Divider
+    ctx.fillStyle = 'rgba(148, 197, 232, 0.25)';
+    ctx.fillRect(W * 0.5 - 1, by + 10, 2, boxH - 20);
+
+    // Right side: Hard 2:00 Limit Countdown (or 2P Grace Countdown)
+    ctx.fillStyle = urgent ? '#ff4d6d' : '#94c5e8';
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.fillText(graceTimer >= 0 ? 'FINISH LIMIT' : 'TIME LEFT', bx + boxW * 0.73, by + 9);
+
+    const dispClock = graceTimer >= 0 ? Math.max(0, graceTimer) : Math.max(0, globalTimer);
+    ctx.fillStyle = urgent ? '#ff4d6d' : '#ffe047';
+    ctx.font = '900 28px monospace';
+    ctx.fillText(formatCountdown(dispClock), bx + boxW * 0.73, by + 26);
+
+    // Track Progress Track Bar right underneath global box
+    const barW = Math.min(440, W * 0.34);
+    const barX = W * 0.5 - barW * 0.5;
+    const barY = by + boxH + 10;
+    ctx.fillStyle = 'rgba(6, 16, 31, 0.75)';
+    ctx.fillRect(barX - 4, barY - 4, barW + 8, 16);
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(barX, barY, barW, 8);
+    // Split markers
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(barX + barW * (500 / TRACK_LENGTH), barY - 2, 2, 12);
+    ctx.fillRect(barX + barW * (950 / TRACK_LENGTH), barY - 2, 2, 12);
+    // Finish checkered end
+    ctx.fillStyle = '#ffe047';
+    ctx.fillRect(barX + barW - 3, barY - 3, 4, 14);
+
+    // Player dots on progress bar
+    for (let i = 0; i < players.length; i++) {
+      const pl = players[i];
+      const frac = Math.max(0, Math.min(1, pl.s / TRACK_LENGTH));
+      const px = barX + barW * frac;
+      ctx.fillStyle = pl.color;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, barY + 4, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Split-screen center divider line
+    if (numPlayers === 2) {
+      ctx.fillStyle = '#06101f';
+      ctx.fillRect(W * 0.5 - 3, 0, 6, H);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.fillRect(W * 0.5 - 1, 0, 2, H);
+    }
+  }
+
+  function drawCountdownOverlay(W, H) {
+    const num = Math.ceil(countdownTimer);
+    const label = num > 0 ? String(num) : 'PUSH!';
+    const frac = countdownTimer - Math.floor(countdownTimer);
+    const scale = 1 + (1 - frac) * 0.25;
+
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.45);
+    ctx.scale(scale, scale);
+    ctx.font = '900 130px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#06101f';
+    ctx.strokeText(label, 0, 0);
+    ctx.fillStyle = num > 0 ? '#ffe047' : '#00f5d4';
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#06101f';
+    ctx.lineWidth = 6;
+    ctx.font = '800 28px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const tip = numPlayers === 2
+      ? 'P1: MASH A / SPACE  •  P2: MASH A / ENTER'
+      : 'GET READY TO MASH A / SPACE ON GO!';
+    ctx.strokeText(tip, W * 0.5, H * 0.62);
+    ctx.fillText(tip, W * 0.5, H * 0.62);
+  }
+
+  // =========================================================================
+  // TITLE SCREEN & RESULTS SCREEN (3M COUCH-READABLE)
+  // =========================================================================
+  function drawTitleScreen(W, H) {
+    // Dark alpine glass vignette over live 3D attract-mode ice tube!
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(5, 14, 30, 0.72)');
+    grad.addColorStop(0.5, 'rgba(5, 14, 30, 0.45)');
+    grad.addColorStop(1, 'rgba(5, 14, 30, 0.85)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Title Logo
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '900 24px system-ui, sans-serif';
+    ctx.fillText('SLOPATHLON WINTER EDITION', W * 0.5, H * 0.14);
+
+    ctx.font = `italic 900 ${Math.min(116, Math.round(W * 0.072))}px system-ui, sans-serif`;
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#051024';
+    ctx.strokeText('ALPENBLITZ', W * 0.5, H * 0.25);
+
+    const titleGrad = ctx.createLinearGradient(0, H * 0.18, 0, H * 0.32);
+    titleGrad.addColorStop(0, '#ffffff');
+    titleGrad.addColorStop(0.55, '#bae6fd');
+    titleGrad.addColorStop(1, '#00f5d4');
+    ctx.fillStyle = titleGrad;
+    ctx.fillText('ALPENBLITZ', W * 0.5, H * 0.25);
+
+    ctx.fillStyle = '#ffe047';
+    ctx.font = `800 ${Math.min(34, Math.round(W * 0.022))}px system-ui, sans-serif`;
+    ctx.fillText('3D ICE CHUTE BOBSLEIGH', W * 0.5, H * 0.335);
+
+    // 1P / 2P Selector (interactive if CFG.players is null, clean locked badge otherwise)
+    const selY = H * 0.46;
+    const btnW = 240, btnH = 68, gap = 28;
+    const locked = CFG.players === 1 || CFG.players === 2;
+
+    if (locked) {
+      const lw = 380;
+      drawRoundedRect(W * 0.5 - lw * 0.5, selY - btnH * 0.5, lw, btnH, 14, 'rgba(0, 245, 212, 0.20)', '#00f5d4', 3.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 28px system-ui, sans-serif';
+      ctx.fillText(numPlayers === 2 ? '2-PLAYER SPLIT-SCREEN' : '1-PLAYER TIME TRIAL', W * 0.5, selY + 2);
+    } else {
+      for (let m = 1; m <= 2; m++) {
+        const bx = W * 0.5 + (m === 1 ? -btnW - gap * 0.5 : gap * 0.5);
+        const active = numPlayers === m;
+        drawRoundedRect(
+          bx, selY - btnH * 0.5, btnW, btnH, 14,
+          active ? 'rgba(0, 245, 212, 0.22)' : 'rgba(10, 24, 46, 0.72)',
+          active ? '#00f5d4' : 'rgba(148,197,232,0.45)',
+          active ? 4 : 2
+        );
+        ctx.fillStyle = active ? '#ffffff' : '#94c5e8';
+        ctx.font = '900 28px system-ui, sans-serif';
+        ctx.fillText(m === 1 ? '1 PLAYER' : '2 PLAYERS', bx + btnW * 0.5, selY + 2);
+      }
+      ctx.fillStyle = '#94c5e8';
+      ctx.font = '700 18px system-ui, sans-serif';
+      ctx.fillText('◄ LEFT / RIGHT TO SELECT MODE ►', W * 0.5, selY + 54);
+    }
+
+    // Big Pulsing Start Prompt
+    const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.007);
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    const pw = Math.min(620, W * 0.55);
+    drawRoundedRect(W * 0.5 - pw * 0.5, H * 0.60, pw, 78, 18, 'rgba(255, 224, 71, 0.96)', '#ffffff', 4);
+    ctx.fillStyle = '#06101f';
+    ctx.font = `900 ${Math.min(36, Math.round(W * 0.025))}px system-ui, sans-serif`;
+    ctx.fillText('PRESS A / SPACE TO START', W * 0.5, H * 0.60 + 40);
+    ctx.restore();
+
+    // Controls Strip (Couch-Readable Icons & Tips)
+    const cw = Math.min(1120, W * 0.88);
+    const ch = 128;
+    const cx = W * 0.5 - cw * 0.5;
+    const cy = H * 0.76;
+    drawRoundedRect(cx, cy, cw, ch, 16, 'rgba(6, 16, 31, 0.84)', 'rgba(56, 189, 248, 0.45)', 2.5);
+
+    const cols = [
+      { title: 'PUSH & TUCK', keys: 'A / SPACE / ENTER', desc: 'Mash at start, hold to tuck' },
+      { title: 'STEER LINE',  keys: 'STICK / A-D / ◄ ►', desc: 'Hug the glowing ice groove' },
+      { title: 'BRAKE RAKE',  keys: 'B / SHIFT / DOWN',  desc: 'Slow before hairpins or fly out!' },
+    ];
+    cols.forEach((c, idx) => {
+      const colX = cx + (idx + 0.5) * (cw / 3);
+      ctx.fillStyle = '#00f5d4';
+      ctx.font = '900 22px system-ui, sans-serif';
+      ctx.fillText(c.title, colX, cy + 32);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 20px monospace';
+      ctx.fillText(c.keys, colX, cy + 68);
+      ctx.fillStyle = '#94c5e8';
+      ctx.font = '700 18px system-ui, sans-serif';
+      ctx.fillText(c.desc, colX, cy + 100);
+    });
+
+    ctx.restore();
+  }
+
+  function drawResultsScreen(W, H) {
+    ctx.fillStyle = 'rgba(5, 13, 28, 0.84)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Banner Headline
+    let headline = 'RUN COMPLETE!';
+    let headCol = '#ffe047';
+    if (numPlayers === 2 && lastResultData) {
+      if (lastResultData.winnerIndex === null) {
+        headline = 'DEAD HEAT TIE!';
+        headCol = '#38bdf8';
+      } else {
+        const w = players[lastResultData.winnerIndex];
+        headline = `${w.name} WINS THE CHUTE!`;
+        headCol = w.color;
+      }
+    } else if (players[0] && !players[0].finished) {
+      headline = "TIME'S UP!";
+      headCol = '#ff4d6d';
+    }
+
+    ctx.font = `900 ${Math.min(72, Math.round(W * 0.05))}px system-ui, sans-serif`;
+    ctx.fillStyle = headCol;
+    ctx.fillText(headline, W * 0.5, H * 0.13);
+
+    // Player Result Cards
+    const cardW = numPlayers === 2 ? Math.min(520, W * 0.42) : Math.min(640, W * 0.60);
+    const cardH = Math.min(470, H * 0.58);
+    const cardY = H * 0.22;
+
+    players.forEach((p, idx) => {
+      const cardX = numPlayers === 1
+        ? W * 0.5 - cardW * 0.5
+        : (idx === 0 ? W * 0.5 - cardW - 24 : W * 0.5 + 24);
+      const isWinner = lastResultData && lastResultData.winnerIndex === p.index;
+
+      drawRoundedRect(cardX, cardY, cardW, cardH, 18, 'rgba(11, 24, 46, 0.94)', isWinner ? '#ffe047' : p.color, isWinner ? 5 : 3);
+
+      // Header
+      ctx.fillStyle = p.color;
+      ctx.font = '900 36px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(p.name, cardX + 28, cardY + 42);
+
+      if (isWinner && numPlayers === 2) {
+        ctx.fillStyle = '#ffe047';
+        ctx.font = '900 24px system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('★ WINNER', cardX + cardW - 28, cardY + 42);
+      }
+
+      // Big Total Score
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#94c5e8';
+      ctx.font = '800 18px system-ui, sans-serif';
+      ctx.fillText('TOTAL TOURNAMENT SCORE', cardX + cardW * 0.5, cardY + 95);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 66px monospace';
+      ctx.fillText(String(p.score), cardX + cardW * 0.5, cardY + 148);
+
+      // Stats rows
+      const bd = p.scoreBreakdown || { optPct: 0, timePts: 0, linePts: 0, cleanPts: 0, pushBonus: 0, winBonus: 0 };
+      const rows = [
+        ['RUN TIME', p.finished ? formatRaceTime(p.finishTime) : `DNF (${Math.round(p.s)}m)`],
+        ['TOP SPEED', `${Math.round(p.topSpeed * 3.6)} KM/H`],
+        ['OPTIMAL LINE', `${bd.optPct}% (+${bd.linePts} pts)`],
+        ['PUSH START', `${Math.round(p.pushPower * 100)}% (+${bd.pushBonus} pts)`],
+        ['FLY-OUTS', p.crashes === 0 ? `0 — CLEAN! (+${bd.cleanPts} pts)` : `${p.crashes} (+${bd.cleanPts} pts)`],
+      ];
+      if (bd.winBonus > 0) rows.push(['1ST PLACE BONUS', `+${bd.winBonus} pts`]);
+
+      let ry = cardY + 216;
+      const rowStep = 38;
+      rows.forEach(([label, val]) => {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#94c5e8';
+        ctx.font = '800 20px system-ui, sans-serif';
+        ctx.fillText(label, cardX + 28, ry);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 21px monospace';
+        ctx.fillText(val, cardX + cardW - 28, ry);
+        ry += rowStep;
+      });
+    });
+
+    // Bottom prompt
+    ctx.textAlign = 'center';
+    if (CFG.mode === 'standalone') {
+      const ready = finishLockout <= 0;
+      ctx.fillStyle = ready ? '#ffe047' : '#64748b';
+      ctx.font = '900 30px system-ui, sans-serif';
+      ctx.fillText(ready ? 'PRESS A / SPACE TO RACE AGAIN' : 'RECORDING RESULTS...', W * 0.5, H * 0.89);
+    } else {
+      ctx.fillStyle = '#00f5d4';
+      ctx.font = '900 28px system-ui, sans-serif';
+      ctx.fillText('SCORE SUBMITTED TO SLOPATHLON!', W * 0.5, H * 0.89);
+    }
+
+    ctx.restore();
+  }
+
+  function drawRoundedRect(x, y, w, h, r, fill, stroke, lineW) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineW || 2; ctx.stroke(); }
+  }
+
+  function formatRaceTime(sec) {
+    const s = Math.max(0, sec);
+    const m = Math.floor(s / 60);
+    const rem = s - m * 60;
+    const whole = Math.floor(rem);
+    const hun = Math.floor((rem - whole) * 100);
+    return `${m}:${String(whole).padStart(2, '0')}.${String(hun).padStart(2, '0')}`;
+  }
+
+  function formatCountdown(sec) {
+    const s = Math.ceil(Math.max(0, sec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  }
+
+  // =========================================================================
+  // MAIN GAME LOOP (60 FPS DELTA-CLAMPED)
+  // =========================================================================
+  let width = 1920, height = 1080;
+  function resize() {
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let lastTime = performance.now();
+
+  function tick(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+
+    const p1In = Slop.getInput(0);
+    const p2In = Slop.getInput(1);
+    const anyStart = p1In.a || p1In.start || p2In.a || p2In.start;
+
+    if (gameState === 'TITLE') {
+      // Animate live 3D attract-mode flythrough down the chute
+      attractS += 30 * dt;
+      if (attractS > TRACK_LENGTH - 80) attractS = 45;
+
+      // Mode toggle if players not locked by Slopathlon Launcher
+      if (titleNavCooldown > 0) titleNavCooldown -= dt;
+      if (CFG.players === null && titleNavCooldown <= 0) {
+        const navX = p1In.x !== 0 ? p1In.x : p2In.x;
+        if (navX < -0.45 && numPlayers !== 1) {
+          numPlayers = 1; titleNavCooldown = 0.25; Sound.init(); Sound.beep(520, 0.06, 'square');
+        } else if (navX > 0.45 && numPlayers !== 2) {
+          numPlayers = 2; titleNavCooldown = 0.25; Sound.init(); Sound.beep(660, 0.06, 'square');
+        }
+      }
+
+      if (anyStart && !prevStartPressed) {
+        startMatch();
+      }
+
+      const st = Track.sample(attractS);
+      const attractCam = {
+        s: attractS,
+        camPhi: st.phiOpt * 0.5,
+        camRoll: st.phiOpt * 0.34,
+        shake: 0,
+        speed: 32,
+      };
+      renderViewport(0, 0, width, height, attractCam, [], true);
+      drawTitleScreen(width, height);
+    }
+    else if (gameState === 'COUNTDOWN') {
+      countdownTimer -= dt;
+      const curNum = Math.ceil(countdownTimer);
+      if (curNum < lastCountdownNum && curNum > 0) {
+        lastCountdownNum = curNum;
+        Sound.beep(520, 0.12, 'triangle');
+      }
+      if (countdownTimer <= 0) {
+        gameState = 'RACING';
+        Sound.beep(960, 0.24, 'square');
+      }
+
+      if (numPlayers === 1) {
+        renderViewport(0, 0, width, height, players[0], players, false);
+        drawPlayerHUD(players[0], 0, 0, width, height, false);
+      } else {
+        const hw = Math.floor(width * 0.5);
+        renderViewport(0, 0, hw, height, players[0], players, false);
+        drawPlayerHUD(players[0], 0, 0, hw, height, true);
+        renderViewport(hw, 0, width - hw, height, players[1], players, false);
+        drawPlayerHUD(players[1], hw, 0, width - hw, height, true);
+      }
+      drawGlobalHUD(width, height);
+      drawCountdownOverlay(width, height);
+    }
+    else if (gameState === 'RACING') {
+      raceElapsed += dt;
+      globalTimer = Math.max(0, MAX_MATCH_TIME - raceElapsed);
+      if (graceTimer >= 0) graceTimer = Math.max(0, graceTimer - dt);
+
+      let maxSpeed = 0, brakeInt = 0, dangerInt = 0;
+      for (let i = 0; i < players.length; i++) {
+        updatePlayer(players[i], dt);
+        if (!players[i].finished) {
+          maxSpeed = Math.max(maxSpeed, players[i].speed);
+          if (players[i].braking) brakeInt = Math.max(brakeInt, 1);
+          dangerInt = Math.max(dangerInt, players[i].dangerLevel);
+        }
+      }
+      Sound.updateContinuous(maxSpeed, brakeInt, dangerInt, true);
+
+      // Render 1P or 2P split-screen
+      if (numPlayers === 1) {
+        renderViewport(0, 0, width, height, players[0], players, false);
+        drawPlayerHUD(players[0], 0, 0, width, height, false);
+      } else {
+        const hw = Math.floor(width * 0.5);
+        renderViewport(0, 0, hw, height, players[0], players, false);
+        drawPlayerHUD(players[0], 0, 0, hw, height, true);
+        renderViewport(hw, 0, width - hw, height, players[1], players, false);
+        drawPlayerHUD(players[1], hw, 0, width - hw, height, true);
+      }
+      drawGlobalHUD(width, height);
+
+      // End conditions: all finished, grace timer expired, or hard 2:00 timer expired
+      const allFinished = players.every(p => p.finished);
+      if (allFinished) {
+        // Let sled coast 1.0s past finish before showing results
+        const lastFin = Math.max(...players.map(p => p.finishTime || 0));
+        if (raceElapsed - lastFin >= 1.1) {
+          finalizeMatch('Finished');
+        }
+      } else if (globalTimer <= 0) {
+        finalizeMatch("Time's up");
+      } else if (graceTimer === 0) {
+        finalizeMatch('Grace timer expired');
+      }
+    }
+    else if (gameState === 'FINISHED') {
+      if (finishLockout > 0) finishLockout -= dt;
+      // Keep coasting behind results overlay
+      for (let i = 0; i < players.length; i++) updatePlayer(players[i], dt);
+
+      if (numPlayers === 1) {
+        renderViewport(0, 0, width, height, players[0], players, false);
+      } else {
+        const hw = Math.floor(width * 0.5);
+        renderViewport(0, 0, hw, height, players[0], players, false);
+        renderViewport(hw, 0, width - hw, height, players[1], players, false);
+      }
+      drawResultsScreen(width, height);
+
+      if (CFG.mode === 'standalone' && finishLockout <= 0 && anyStart && !prevStartPressed) {
+        gameState = 'TITLE';
+        Sound.beep(520, 0.08, 'triangle');
+      }
+    }
+
+    prevStartPressed = anyStart;
+    requestAnimationFrame(tick);
+  }
+
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

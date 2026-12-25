@@ -1,7 +1,5 @@
-# Keep only the pre-seeded demo event in Git; ignore local events & runtime state
-data/state.json
-data/events/*
-!data/events/test-slopathlon/
+# Runtime event data, uploaded games, and scores (auto-seeded from ./demo-games/ on first run)
+data/
 
 # OS & editor files
 .DS_Store

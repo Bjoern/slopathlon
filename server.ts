@@ -10,6 +10,7 @@ const EVENTS_DIR = `${DATA_DIR}/events`;
 const STATE_FILE = `${DATA_DIR}/state.json`;
 const PUBLIC_DIR = `${ROOT_DIR}/public`;
 const STARTER_DIR = `${ROOT_DIR}/starter-kit`;
+const DEMO_GAMES_DIR = `${ROOT_DIR}/demo-games`;
 
 const RANK_POINTS = [10, 7, 5, 3];
 const PARTICIPATION_POINTS = 1;
@@ -349,6 +350,72 @@ function gamesDir(eventId: string): string {
 
 async function ensureDataDirs(): Promise<void> {
   await Deno.mkdir(EVENTS_DIR, { recursive: true });
+}
+
+const DEMO_SEED_GAMES: Omit<GameMeta, "uploadedAt">[] = [
+  {
+    id: "demo-dodge",
+    title: "Neon Meteor Dodge",
+    author: "Slopathlon Crew",
+    playerMode: "1-2P",
+    file: "demo-dodge.html",
+  },
+  {
+    id: "alpenblitz",
+    title: "Alpenblitz",
+    author: "Björn",
+    playerMode: "1-2P",
+    file: "alpenblitz.html",
+  },
+  {
+    id: "figure-skating",
+    title: "Figure Skating",
+    author: "Björn",
+    playerMode: "1-2P",
+    file: "figure-skating.html",
+  },
+];
+
+async function ensureSeededDemoEvent(): Promise<void> {
+  await ensureDataDirs();
+  const existing = await listEventIds();
+  if (existing.length > 0) return;
+
+  const now = new Date().toISOString();
+  const demoId = "test-slopathlon";
+  await Deno.mkdir(gamesDir(demoId), { recursive: true });
+
+  const games: GameMeta[] = [];
+  for (const g of DEMO_SEED_GAMES) {
+    const src = `${DEMO_GAMES_DIR}/${g.file}`;
+    if (await exists(src)) {
+      await Deno.copyFile(src, `${gamesDir(demoId)}/${g.file}`);
+      games.push({ ...g, uploadedAt: now });
+    }
+  }
+
+  const demoEvent: EventData = {
+    id: demoId,
+    name: "Test Slopathlon",
+    createdAt: now,
+    status: "active",
+    settings: {
+      powerTier: 2,
+      machineNote: "",
+      stylePreset: "freeform",
+      themeNote: "",
+    },
+    players: [
+      { id: "p_raccoon", name: "Raccoon", emoji: "🦝", color: "#00f5d4", createdAt: now },
+      { id: "p_dino", name: "Dino", emoji: "🦖", color: "#ff4d6d", createdAt: now },
+    ],
+    games,
+  };
+
+  await saveEvent(demoEvent);
+  await saveScores(demoId, { runs: [] });
+  await saveState({ activeEventId: demoId });
+  console.log(`✨ Seeded starter event "Test Slopathlon" with ${games.length} demo game(s).`);
 }
 
 async function getState(): Promise<AppState> {
@@ -1621,7 +1688,7 @@ export async function handleRequest(req: Request): Promise<Response> {
 // Startup
 // ============================================================
 if (import.meta.main) {
-  await ensureDataDirs();
+  await ensureSeededDemoEvent();
   const lanUrls = getLanUrls(PORT);
   console.log(`\n🕹️  SLOPATHLON SERVER RUNNING`);
   console.log(`   TV Launcher:   http://localhost:${PORT}/`);
