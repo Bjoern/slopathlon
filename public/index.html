@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SLOPATHLON — TV Arcade Launcher</title>
+  <link rel="stylesheet" href="/tv.css" />
+</head>
+<body>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <!-- MAIN TV DASHBOARD -->
+  <div id="app" class="tv-shell">
+    <header class="tv-header">
+      <div class="brand-block">
+        <div class="logo-row">
+          <span class="logo-icon">🕹️</span>
+          <h1 class="brand-title">SLOPATHLON</h1>
+        </div>
+        <div class="event-banner">
+          <span id="event-name" class="event-name">Loading...</span>
+          <span id="event-status-badge" class="status-badge hidden">ARCHIVED</span>
+        </div>
+      </div>
+
+      <div class="header-actions" data-nav-group="header">
+        <button id="btn-start-tournament" class="arcade-btn btn-magenta" data-nav>
+          <span class="btn-ico">🏁</span> Start Event
+        </button>
+        <button id="btn-events" class="arcade-btn btn-secondary" data-nav>
+          <span class="btn-ico">📂</span> Events
+        </button>
+        <button id="btn-add-player" class="arcade-btn btn-cyan" data-nav>
+          <span class="btn-ico">➕</span> Add Player
+        </button>
+        <button id="btn-finish-event" class="arcade-btn btn-gold" data-nav>
+          <span class="btn-ico">🏆</span> Crown
+        </button>
+      </div>
+
+      <a href="/upload" id="btn-add-games" class="qr-card" data-nav title="Open Add Games &amp; Starter Kit Portal">
+        <canvas id="qr-canvas" width="112" height="112"></canvas>
+        <div class="qr-info">
+          <div class="qr-label">➕ ADD GAMES</div>
+          <div id="upload-url" class="qr-url">http://localhost:8000/upload</div>
+          <div class="qr-sub">Click, scan, or visit on laptop</div>
+        </div>
+      </a>
+    </header>
+
+    <main class="tv-main">
+      <!-- LEFT: GAME GRID + TOURNAMENT BANNER -->
+      <section class="panel games-panel">
+        <div id="tournament-banner" class="tournament-banner hidden">
+          <div class="tb-top">
+            <div>
+              <div id="tb-eyebrow" class="tb-eyebrow">🏁 TOURNAMENT · MATCH 1 OF 4</div>
+              <div id="tb-game-title" class="tb-game-title">Game Title</div>
+            </div>
+            <div class="tb-actions">
+              <button id="btn-tb-play" class="arcade-btn btn-gold" data-nav>▶ PLAY NEXT MATCH</button>
+              <button id="btn-tb-skip" class="arcade-btn btn-secondary btn-sm" data-nav>⏭ Skip</button>
+              <button id="btn-tb-stop" class="arcade-btn btn-ghost btn-sm" data-nav>✕ End</button>
+            </div>
+          </div>
+          <div class="tb-bottom">
+            <div class="tb-upnext">
+              <span class="tb-upnext-label">UP NEXT:</span>
+              <div id="tb-players" class="tb-players"></div>
+            </div>
+            <div id="tb-queue" class="tb-queue"></div>
+          </div>
+        </div>
+
+        <div class="panel-head">
+          <h2>🎮 ARCADE CABINET</h2>
+          <span id="games-count" class="pill-count">0 Games</span>
+        </div>
+        <div id="games-grid" class="games-grid"></div>
+      </section>
+
+      <!-- RIGHT: LEADERBOARD + ROSTER -->
+      <aside class="sidebar">
+        <section class="panel leaderboard-panel">
+          <div class="panel-head">
+            <h2>🏆 LEADERBOARD</h2>
+            <span class="scoring-hint">1st:10 · 2nd:7 · 3rd:5 · 4th:3 · Play:1</span>
+          </div>
+          <div id="leaderboard-list" class="leaderboard-list"></div>
+        </section>
+
+        <section class="panel roster-panel">
+          <div class="panel-head">
+            <h2>👥 PLAYER ROSTER</h2>
+            <span id="players-count" class="pill-count">0 Players</span>
+          </div>
+          <div id="roster-grid" class="roster-grid"></div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="tv-footer">
+      <div class="controls-legend">
+        <span><kbd>D-Pad / Arrows</kbd> Move</span>
+        <span><kbd>A / Enter</kbd> Select</span>
+        <span><kbd>B / Esc</kbd> Back</span>
+        <span><kbd>Select + Start</kbd> Exit Game</span>
+      </div>
+      <div class="status-pills">
+        <button id="btn-key-config" class="arcade-btn btn-secondary btn-sm" data-nav>⌨️ Keys</button>
+        <span id="gamepad-status" class="status-pill">🎮 No Controller (Keyboard Ready)</span>
+        <span id="sse-status" class="status-pill live">● LIVE SYNC</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL: GAME LAUNCH (Practice vs Official) -->
+  <div id="modal-launch" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-launch-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow" id="launch-meta">BY AUTHOR · 1-2P</div>
+          <h2 id="launch-title" class="modal-title">Game Title</h2>
+        </div>
+        <div class="modal-head-actions">
+          <button id="btn-launch-edit" class="arcade-btn btn-secondary btn-sm" data-nav>✏️ Edit</button>
+          <button id="btn-launch-delete" class="arcade-btn btn-danger btn-sm" data-nav>🗑️ Delete</button>
+          <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+        </div>
+      </div>
+
+      <div class="launch-body">
+        <div class="launch-left">
+          <div class="mode-section">
+            <h3>CHOOSE MODE</h3>
+            <div class="mode-buttons">
+              <button id="btn-launch-practice" class="arcade-btn btn-cyan btn-xl" data-nav>
+                <div class="btn-title">🕹️ PRACTICE RUN</div>
+                <div class="btn-desc">Play immediately · Does not affect leaderboard</div>
+              </button>
+
+              <div id="official-box" class="official-box">
+                <div class="official-head">
+                  <div class="btn-title">🏆 OFFICIAL RUN</div>
+                  <div id="official-archived-note" class="archived-warn hidden">
+                    Archived event — clone via "Replay Event" to record new scores!
+                  </div>
+                </div>
+
+                <div id="official-controls">
+                  <div id="player-count-toggle" class="seg-toggle hidden">
+                    <button id="btn-count-1p" class="arcade-btn btn-sm btn-secondary" data-nav>1 Player</button>
+                    <button id="btn-count-2p" class="arcade-btn btn-sm btn-secondary" data-nav>2 Players</button>
+                  </div>
+
+                  <div class="picker-slot">
+                    <label>PLAYER 1 (Gamepad 1 / WASD)</label>
+                    <div id="picker-p1" class="player-chips"></div>
+                  </div>
+
+                  <div id="slot-p2" class="picker-slot hidden">
+                    <label>PLAYER 2 (Gamepad 2 / Arrows)</label>
+                    <div id="picker-p2" class="player-chips"></div>
+                  </div>
+
+                  <div class="official-actions">
+                    <button id="btn-launch-official" class="arcade-btn btn-gold btn-lg" data-nav>
+                      🚀 START OFFICIAL RUN
+                    </button>
+                    <button id="btn-launch-add-player" class="arcade-btn btn-secondary btn-sm" data-nav>
+                      ➕ Add Player
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="launch-right">
+          <h3>GAME HIGH SCORES</h3>
+          <div id="launch-game-scores" class="mini-scores"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD PLAYER (Quick Avatar Picker) -->
+  <div id="modal-player" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-player-card">
+      <div class="modal-header">
+        <h2 class="modal-title">➕ JOIN AS PLAYER</h2>
+        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+      </div>
+
+      <div class="player-form">
+        <div class="avatar-preview-row">
+          <div id="avatar-preview" class="avatar-circle avatar-xl">🦝</div>
+          <div class="player-name-col">
+            <label for="input-player-name">PLAYER NAME</label>
+            <input id="input-player-name" class="tv-input" type="text" maxlength="20" autocomplete="off" placeholder="e.g. TurboRaccoon" data-nav />
+            <div class="quick-row">
+              <button id="btn-randomize-avatar" class="arcade-btn btn-magenta btn-sm" type="button" data-nav>
+                🎲 Randomize
+              </button>
+              <button id="btn-save-player" class="arcade-btn btn-gold btn-sm" type="button" data-nav>
+                ✅ Join Event
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="picker-block">
+          <label>PICK AVATAR</label>
+          <div id="emoji-grid" class="emoji-grid"></div>
+        </div>
+
+        <div class="picker-block">
+          <label>RING COLOR</label>
+          <div id="color-grid" class="color-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MULTI-EVENT MANAGER & ARCHIVE -->
+  <div id="modal-events" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-events-card">
+      <div class="modal-header">
+        <h2 class="modal-title">📂 EVENTS &amp; ARCHIVE</h2>
+        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+      </div>
+
+      <div class="new-event-card">
+        <div class="new-event-top">
+          <input id="input-new-event" class="tv-input" type="text" maxlength="48" autocomplete="off" placeholder="New event name (e.g. Christmas 2026)" data-nav />
+          <button id="btn-create-event" class="arcade-btn btn-cyan" data-nav>➕ Create Event</button>
+        </div>
+
+        <div class="event-spec-grid">
+          <div class="power-slider-block">
+            <div class="spec-label-row">
+              <label for="input-power-slider">TARGET MACHINE POWER</label>
+              <span id="power-tier-readout" class="power-readout">🍓 Raspberry Pi 500 / Everyday Laptop</span>
+            </div>
+            <input id="input-power-slider" class="power-slider" type="range" min="0" max="5" step="1" value="2" data-nav />
+            <div class="power-ticks" id="power-ticks">
+              <button type="button" class="power-tick" data-tier="0"><span>🕹️</span>8-Bit</button>
+              <button type="button" class="power-tick" data-tier="1"><span>🖥️</span>Classic</button>
+              <button type="button" class="power-tick active" data-tier="2"><span>🍓</span>Pi 500</button>
+              <button type="button" class="power-tick" data-tier="3"><span>🎮</span>Modern</button>
+              <button type="button" class="power-tick" data-tier="4"><span>⚡</span>Gaming PC</button>
+              <button type="button" class="power-tick" data-tier="5"><span>🚀</span>High-End</button>
+            </div>
+            <div id="power-tier-desc" class="power-desc">Raspberry Pi 500 / Chromebook / Mini PC — 1080p 2D Canvas or lightweight retro 3D</div>
+            <input id="input-machine-note" class="tv-input tv-input-sm" type="text" maxlength="160" placeholder="Optional: describe your machine (e.g. Pi 500 on 1080p TV, M2 MacBook...)" data-nav />
+          </div>
+
+          <div class="theme-block">
+            <label for="input-event-style">VISUAL STYLE (OPTIONAL)</label>
+            <select id="input-event-style" class="tv-input tv-input-sm" data-nav>
+              <option value="freeform">✨ Freeform / Any Style (Default)</option>
+              <option value="retro-8bit">👾 Retro 8-Bit Pixel Art</option>
+              <option value="synthwave">🌆 Synthwave / Neon Vector</option>
+              <option value="crt-terminal">📺 Lo-Fi CRT / Phosphor</option>
+              <option value="cartoon-pop">🎨 Cartoon / Pop Arcade</option>
+              <option value="dark-minimal">🌑 Dark Minimal / Geometric</option>
+            </select>
+
+            <label for="input-event-theme" style="margin-top:10px">EVENT THEME / JAM PROMPT (OPTIONAL)</label>
+            <input id="input-event-theme" class="tv-input tv-input-sm" type="text" maxlength="160" placeholder="e.g. Winter Chaos, Space Pirates, One-Button Games..." data-nav />
+          </div>
+        </div>
+      </div>
+
+      <div id="events-list" class="events-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: START TOURNAMENT -->
+  <div id="modal-tournament" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-player-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">GUIDED SLOPATHLON RUN</div>
+          <h2 class="modal-title">🏁 START TOURNAMENT</h2>
+        </div>
+        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+      </div>
+      <p id="tourney-summary" class="overlay-sub" style="text-align:left;margin-top:0;margin-bottom:16px;"></p>
+      <div id="tourney-preview" class="tourney-preview"></div>
+      <div class="tourney-modal-actions">
+        <button id="btn-tourney-shuffle" class="arcade-btn btn-secondary" data-nav>🔀 Order: Listed</button>
+        <button id="btn-tourney-go" class="arcade-btn btn-gold btn-lg" data-nav>🚀 START ALL GAMES!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN EDIT GAME -->
+  <div id="modal-edit-game" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-player-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">ADMIN GAME SETTINGS</div>
+          <h2 class="modal-title">✏️ EDIT GAME</h2>
+        </div>
+        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+      </div>
+      <div class="player-form">
+        <div class="picker-block">
+          <label for="edit-game-title">GAME TITLE</label>
+          <input id="edit-game-title" class="tv-input" type="text" maxlength="64" data-nav />
+        </div>
+        <div class="picker-block">
+          <label for="edit-game-author">AUTHOR</label>
+          <input id="edit-game-author" class="tv-input" type="text" maxlength="40" data-nav />
+        </div>
+        <div class="picker-block">
+          <label>PLAYER MODE</label>
+          <div class="seg-toggle" style="margin-top:8px">
+            <button id="edit-mode-1p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1P" data-nav>1P</button>
+            <button id="edit-mode-2p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="2P" data-nav>2P</button>
+            <button id="edit-mode-12p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1-2P" data-nav>1-2P</button>
+          </div>
+        </div>
+        <div class="picker-block">
+          <label for="edit-game-file">REPLACE HTML FILE (OPTIONAL)</label>
+          <input id="edit-game-file" class="tv-input" style="font-size:16px;padding:10px" type="file" accept=".html,.htm" data-nav />
+        </div>
+        <div class="overlay-actions" style="justify-content:flex-end;margin-top:8px">
+          <button id="btn-edit-game-save" class="arcade-btn btn-gold btn-lg" data-nav>💾 Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN GAME RUNNER -->
+  <div id="game-runner" class="game-runner hidden">
+    <iframe id="game-frame" class="game-frame" title="Running Slopathlon Game" allow="gamepad; autoplay"></iframe>
+    <div id="runner-hud" class="runner-hud">
+      <span id="runner-hud-label">PRACTICE</span>
+      <span class="runner-hud-sep">·</span>
+      <span>Select+Start or Esc: Menu</span>
+    </div>
+
+    <!-- PAUSE / ABORT OVERLAY -->
+    <div id="overlay-abort" class="runner-overlay hidden">
+      <div class="overlay-card">
+        <div class="modal-eyebrow">GAME PAUSED</div>
+        <h2 id="abort-game-title" class="modal-title">Game Title</h2>
+        <p id="abort-subtitle" class="overlay-sub">Game didn't finish or crashed? Use Judge's Override to enter scores manually.</p>
+        <div class="overlay-actions">
+          <button id="btn-resume-game" class="arcade-btn btn-cyan btn-lg" data-nav>▶ Resume Game</button>
+          <button id="btn-abort-keys" class="arcade-btn btn-secondary btn-lg" data-nav>⌨️ Configure Keys</button>
+          <button id="btn-abort-override" class="arcade-btn btn-gold btn-lg hidden" data-nav>⚖️ Judge's Override</button>
+          <button id="btn-abort-exit" class="arcade-btn btn-danger btn-lg" data-nav>⏹ Exit to Launcher</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- RESULTS OVERLAY -->
+    <div id="overlay-result" class="runner-overlay hidden">
+      <div class="overlay-card result-card">
+        <div id="result-badge" class="result-badge">OFFICIAL RESULT RECORDED</div>
+        <h2 id="result-game-title" class="modal-title">Game Title</h2>
+        <div id="result-summary" class="result-summary"></div>
+        <div id="result-scores" class="result-scores"></div>
+        <div class="overlay-actions">
+          <button id="btn-result-next" class="arcade-btn btn-gold btn-lg hidden" data-nav>▶ Next Match</button>
+          <button id="btn-result-again" class="arcade-btn btn-cyan btn-lg" data-nav>🔁 Play Again</button>
+          <button id="btn-result-override" class="arcade-btn btn-secondary btn-lg hidden" data-nav>⚖️ Judge's Override</button>
+          <button id="btn-result-done" class="arcade-btn btn-ghost btn-lg" data-nav>🏠 Back to Launcher</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- JUDGE'S OVERRIDE OVERLAY -->
+    <div id="overlay-override" class="runner-overlay hidden">
+      <div class="overlay-card override-card">
+        <div class="modal-eyebrow">MANUAL SCORE ENTRY</div>
+        <h2 class="modal-title">⚖️ JUDGE'S OVERRIDE</h2>
+        <p class="overlay-sub">Enter the official raw score for each player below.</p>
+        <div id="override-inputs" class="override-inputs"></div>
+        <div class="override-note-row">
+          <label for="override-summary">Note (optional)</label>
+          <input id="override-summary" class="tv-input" type="text" placeholder="e.g. Manual judge entry" data-nav />
+        </div>
+        <div class="overlay-actions">
+          <button id="btn-override-save" class="arcade-btn btn-gold btn-lg" data-nav>💾 Save Official Score</button>
+          <button id="btn-override-cancel" class="arcade-btn btn-ghost btn-lg" data-nav>Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN ANIMATED VICTORY PODIUM -->
+  <div id="victory-screen" class="victory-screen hidden">
+    <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
+    <div class="victory-content">
+      <div class="victory-eyebrow">🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆</div>
+      <h1 id="victory-event-title" class="victory-title">TEST SLOPATHLON</h1>
+
+      <div id="podium-stage" class="podium-stage"></div>
+
+      <div id="bonus-callouts" class="bonus-callouts"></div>
+
+      <div class="victory-actions">
+        <button id="btn-replay-fanfare" class="arcade-btn btn-magenta btn-lg" data-nav>🎵 Replay Fanfare</button>
+        <button id="btn-victory-archive" class="arcade-btn btn-cyan btn-lg" data-nav>📦 Archive Event</button>
+        <button id="btn-victory-close" class="arcade-btn btn-gold btn-lg" data-nav>🏠 Back to Launcher</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/slop-sdk.js"></script>
+  <script src="/qr.js"></script>
+  <script src="/tv.js"></script>
+</body>
+</html>

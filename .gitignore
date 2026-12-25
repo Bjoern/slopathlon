@@ -1,0 +1,10 @@
+# Keep only the pre-seeded demo event in Git; ignore local events & runtime state
+data/state.json
+data/events/*
+!data/events/test-slopathlon/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,636 @@
+// SLOPATHLON — Guest Upload & Join Portal Logic
+(function () {
+  'use strict';
+
+  const AVATAR_EMOJIS = [
+    '🦝', '🦖', '👾', '🦊', '🧙', '🤖', '🐙', '🦄',
+    '🐸', '🦉', '🐉', '🦈', '🐧', '🐝', '🦁', '🐼',
+    '👻', '👽', '🤠', '🥷', '🧑‍🚀', '🍄', '⚡', '🔥',
+  ];
+
+  const RING_COLORS = [
+    '#00f5d4', '#ff4d6d', '#ffd60a', '#9b5de5', '#00bbf9',
+    '#ff9f1c', '#2ec4b6', '#f15bb5', '#8ac926', '#ff595e',
+  ];
+
+  const POWER_TIER_LABELS = [
+    '🕹️ 8-Bit Retro Mode (NES / C64)',
+    '🖥️ Classic Computer / Handheld',
+    '🍓 Raspberry Pi 500 / Everyday Laptop',
+    '🎮 Modern Laptop / Console',
+    '⚡ Gaming Laptop / Desktop',
+    '🚀 High-End Gaming Rig',
+  ];
+
+  const STYLE_LABELS = {
+    freeform: '✨ Freeform Style',
+    'retro-8bit': '👾 Retro 8-Bit Pixel',
+    synthwave: '🌆 Synthwave / Neon Vector',
+    'crt-terminal': '📺 Lo-Fi CRT / Phosphor',
+    'cartoon-pop': '🎨 Cartoon / Pop Arcade',
+    'dark-minimal': '🌑 Dark Minimal / Geometric',
+  };
+
+  const state = {
+    events: [],
+    selectedEventId: null,
+    selectedEvent: null,
+    playerMode: '1-2P',
+    selectedFile: null,
+    editingGameId: null,
+    pickedEmoji: AVATAR_EMOJIS[0],
+    pickedColor: RING_COLORS[0],
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 3400);
+  }
+
+  async function api(path, opts) {
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ============================================================
+  // Event Selector & Overview
+  // ============================================================
+  async function loadEvents(keepSelection = false) {
+    const data = await api('/api/events');
+    state.events = data.events || [];
+    const sel = document.getElementById('event-select');
+
+    if (!keepSelection || !state.events.some((e) => e.id === state.selectedEventId)) {
+      state.selectedEventId = data.activeEventId || state.events[0]?.id || null;
+    }
+
+    sel.innerHTML = '';
+    for (const ev of state.events) {
+      const opt = document.createElement('option');
+      opt.value = ev.id;
+      opt.textContent = `${ev.name}${ev.isActive ? ' ★ Active' : ''}${ev.status === 'archived' ? ' (Archived)' : ''}`;
+      if (ev.id === state.selectedEventId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+
+    if (state.selectedEventId) {
+      await loadEventDetails(state.selectedEventId);
+    }
+  }
+
+  async function loadEventDetails(eventId) {
+    const data = await api(`/api/events/${encodeURIComponent(eventId)}`);
+    const ev = data.event;
+    state.selectedEvent = ev;
+    renderEventBrief(ev);
+    syncKitLinks();
+
+    const pill = document.getElementById('event-status-pill');
+    if (ev.status === 'archived') {
+      pill.textContent = 'ARCHIVED';
+      pill.classList.add('badge-archived');
+    } else {
+      pill.textContent = 'LIVE';
+      pill.classList.remove('badge-archived');
+    }
+
+    document.getElementById('event-counts').textContent =
+      `${ev.games.length} game${ev.games.length === 1 ? '' : 's'} · ${ev.players.length} player${ev.players.length === 1 ? '' : 's'}`;
+
+    const gamesList = document.getElementById('games-list');
+    gamesList.innerHTML = '';
+    if (ev.games.length === 0) {
+      gamesList.innerHTML = `<div class="muted">No games uploaded yet.</div>`;
+    } else {
+      let draggedId = null;
+      ev.games.forEach((g, idx) => {
+        const row = document.createElement('div');
+        row.className = 'game-row';
+        row.draggable = true;
+        row.setAttribute('data-game-id', g.id);
+        row.innerHTML = `
+          <div style="display:flex;align-items:center;min-width:0">
+            <span class="drag-grip" title="Drag to reorder">⋮⋮ #${idx + 1}</span>
+            <div>
+              <strong>${escapeHtml(g.title)}</strong>
+              <div class="muted" style="font-size:12px">by ${escapeHtml(g.author)}</div>
+            </div>
+          </div>
+          <div class="game-row-actions">
+            <span class="badge">${escapeHtml(g.playerMode)}</span>
+            <button type="button" class="btn btn-secondary btn-sm btn-edit-game">✏️ Edit</button>
+            <button type="button" class="btn btn-sm btn-danger-sm btn-del-game" title="Remove game">🗑️</button>
+          </div>
+        `;
+        row.querySelector('.btn-edit-game').addEventListener('click', () => enterEditGameMode(g));
+        row.querySelector('.btn-del-game').addEventListener('click', () => deleteGame(g));
+
+        row.addEventListener('dragstart', (e) => {
+          draggedId = g.id;
+          row.classList.add('dragging');
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', g.id);
+          }
+        });
+        row.addEventListener('dragend', () => {
+          draggedId = null;
+          row.classList.remove('dragging');
+          gamesList.querySelectorAll('.game-row.drag-over').forEach((el) => el.classList.remove('drag-over'));
+        });
+        row.addEventListener('dragover', (e) => {
+          if (!draggedId || draggedId === g.id) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+          row.classList.add('drag-over');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+        row.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          row.classList.remove('drag-over');
+          const fromId = draggedId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+          if (!fromId || fromId === g.id) return;
+          const ids = ev.games.map((x) => x.id);
+          const fromIdx = ids.indexOf(fromId);
+          const toIdx = ids.indexOf(g.id);
+          if (fromIdx < 0 || toIdx < 0) return;
+          ids.splice(fromIdx, 1);
+          ids.splice(toIdx, 0, fromId);
+          try {
+            await api(`/api/events/${encodeURIComponent(eventId)}/games/reorder`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ gameIds: ids }),
+            });
+            showToast('↕️ Game order updated!');
+            await loadEventDetails(eventId);
+          } catch (err) {
+            showToast(`Reorder failed: ${err.message}`);
+          }
+        });
+
+        gamesList.appendChild(row);
+      });
+    }
+
+    const playersList = document.getElementById('players-list');
+    playersList.innerHTML = '';
+    if (ev.players.length === 0) {
+      playersList.innerHTML = `<div class="muted">No players yet — be the first!</div>`;
+    } else {
+      for (const p of ev.players) {
+        const el = document.createElement('div');
+        el.className = 'roster-pill';
+        el.innerHTML = `
+          <span class="mini-avatar" style="border-color:${escapeHtml(p.color)}">${escapeHtml(p.emoji)}</span>
+          <span>${escapeHtml(p.name)}</span>
+        `;
+        playersList.appendChild(el);
+      }
+    }
+  }
+
+  // ============================================================
+  // Drag & Drop Game Upload
+  // ============================================================
+  function initDropZone() {
+    const zone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('game-file');
+
+    zone.addEventListener('click', () => fileInput.click());
+    zone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.add('drag-over');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach((evt) => {
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.remove('drag-over');
+      });
+    });
+
+    zone.addEventListener('drop', (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (f) handlePickedFile(f);
+    });
+
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      if (f) handlePickedFile(f);
+    });
+  }
+
+  async function handlePickedFile(file) {
+    if (!file.name.toLowerCase().endsWith('.html') && !file.name.toLowerCase().endsWith('.htm')) {
+      showToast('Please select a single-file .html game.');
+      return;
+    }
+    state.selectedFile = file;
+
+    const zone = document.getElementById('drop-zone');
+    zone.classList.add('has-file');
+    document.getElementById('drop-title').textContent = `✅ ${file.name}`;
+    document.getElementById('drop-sub').textContent = `${(file.size / 1024).toFixed(1)} KB · click or drop to replace`;
+
+    // Auto-fill title if blank
+    const titleInput = document.getElementById('game-title');
+    if (!titleInput.value.trim()) {
+      const clean = file.name
+        .replace(/\.html?$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      titleInput.value = clean;
+    }
+
+    // Helpful check for Slop SDK usage
+    const sdkEl = document.getElementById('sdk-check');
+    try {
+      const text = await file.text();
+      const hasSdk = text.includes('slop-sdk.js') || text.includes('SLOP_RESULT') || text.includes('Slop.finish');
+      sdkEl.classList.remove('hidden', 'ok', 'warn');
+      if (hasSdk) {
+        sdkEl.classList.add('ok');
+        sdkEl.textContent = '✓ Slopathlon SDK detected';
+      } else {
+        sdkEl.classList.add('warn');
+        sdkEl.textContent = "ℹ️ No slop-sdk.js detected (still playable — use Judge's Override for scores)";
+      }
+    } catch {
+      sdkEl.classList.add('hidden');
+    }
+  }
+
+  function initModePills() {
+    const pills = document.querySelectorAll('#mode-pills .mode-pill');
+    pills.forEach((p) => {
+      p.addEventListener('click', () => {
+        state.playerMode = p.getAttribute('data-mode');
+        pills.forEach((b) => b.classList.toggle('active', b === p));
+      });
+    });
+  }
+
+  function enterEditGameMode(game) {
+    state.editingGameId = game.id;
+    state.selectedFile = null;
+    state.playerMode = game.playerMode || '1-2P';
+
+    document.getElementById('upload-card').classList.add('editing-mode');
+    document.getElementById('upload-card-title').textContent = `✏️ Update Game: ${game.title}`;
+    document.getElementById('btn-cancel-edit').classList.remove('hidden');
+    document.getElementById('game-title').value = game.title;
+    document.getElementById('game-author').value = game.author;
+    document.getElementById('game-file').value = '';
+    document.getElementById('file-field-label').textContent = 'Replace HTML File (Optional — leave empty to keep current)';
+    document.getElementById('drop-zone').classList.remove('has-file');
+    document.getElementById('drop-title').innerHTML = 'Drop a new <code>.html</code> file to replace the existing game';
+    document.getElementById('drop-sub').textContent = 'or leave empty to update title / author / player mode only';
+    document.getElementById('sdk-check').classList.add('hidden');
+    document.getElementById('btn-upload').textContent = '💾 Save Game Changes';
+
+    document.querySelectorAll('#mode-pills .mode-pill').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-mode') === state.playerMode);
+    });
+
+    document.getElementById('upload-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function resetUploadForm() {
+    state.editingGameId = null;
+    state.selectedFile = null;
+    document.getElementById('upload-card').classList.remove('editing-mode');
+    document.getElementById('upload-card-title').textContent = '🚀 Upload Your Game';
+    document.getElementById('btn-cancel-edit').classList.add('hidden');
+    document.getElementById('game-title').value = '';
+    document.getElementById('game-file').value = '';
+    document.getElementById('file-field-label').textContent = 'Single-File HTML Game (.html) *';
+    document.getElementById('drop-zone').classList.remove('has-file');
+    document.getElementById('drop-title').innerHTML = 'Drag &amp; drop your <code>.html</code> file here';
+    document.getElementById('drop-sub').textContent = 'or click to browse · single self-contained file · max 15 MB';
+    document.getElementById('sdk-check').classList.add('hidden');
+    document.getElementById('btn-upload').textContent = '⚡ Upload to TV Arcade';
+  }
+
+  async function deleteGame(game) {
+    if (!state.selectedEventId) return;
+    if (!confirm(`Remove "${game.title}" from this event?`)) return;
+    try {
+      await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/games/${encodeURIComponent(game.id)}`, {
+        method: 'DELETE',
+      });
+      if (state.editingGameId === game.id) resetUploadForm();
+      showToast(`🗑️ Removed "${game.title}".`);
+      await loadEventDetails(state.selectedEventId);
+    } catch (err) {
+      showToast(`Delete failed: ${err.message}`);
+    }
+  }
+
+  async function handleUploadSubmit(e) {
+    e.preventDefault();
+    if (!state.selectedEventId) {
+      showToast('No active event available.');
+      return;
+    }
+    const title = document.getElementById('game-title').value.trim();
+    const author = document.getElementById('game-author').value.trim();
+    if (!title) { showToast('Enter a Game Title.'); return; }
+    if (!author) { showToast('Enter an Author name.'); return; }
+    if (!state.editingGameId && !state.selectedFile) {
+      showToast('Drop or select a .html game file first.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-upload');
+    btn.disabled = true;
+    btn.textContent = state.editingGameId ? 'Saving...' : 'Uploading...';
+
+    try {
+      if (state.editingGameId) {
+        const fd = new FormData();
+        fd.append('title', title);
+        fd.append('author', author);
+        fd.append('playerMode', state.playerMode);
+        if (state.selectedFile) {
+          fd.append('file', state.selectedFile, state.selectedFile.name);
+        }
+        await api(
+          `/api/events/${encodeURIComponent(state.selectedEventId)}/games/${encodeURIComponent(state.editingGameId)}`,
+          { method: 'PUT', body: fd }
+        );
+        showToast(`💾 Updated "${title}" — live on the TV!`);
+      } else {
+        const fd = new FormData();
+        fd.append('title', title);
+        fd.append('author', author);
+        fd.append('playerMode', state.playerMode);
+        fd.append('file', state.selectedFile, state.selectedFile.name);
+
+        await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/games`, {
+          method: 'POST',
+          body: fd,
+        });
+        showToast(`🎮 "${title}" uploaded — live on the TV!`);
+      }
+
+      resetUploadForm();
+      await loadEventDetails(state.selectedEventId);
+    } catch (err) {
+      showToast(`${state.editingGameId ? 'Update' : 'Upload'} failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = state.editingGameId ? '💾 Save Game Changes' : '⚡ Upload to TV Arcade';
+    }
+  }
+
+  // ============================================================
+  // Quick Avatar Picker & Player Registration
+  // ============================================================
+  function initAvatarPicker() {
+    const emojiGrid = document.getElementById('emoji-grid');
+    emojiGrid.innerHTML = '';
+    for (const em of AVATAR_EMOJIS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'emoji-btn';
+      btn.textContent = em;
+      btn.addEventListener('click', () => {
+        state.pickedEmoji = em;
+        syncAvatarUI();
+      });
+      emojiGrid.appendChild(btn);
+    }
+
+    const colorGrid = document.getElementById('color-grid');
+    colorGrid.innerHTML = '';
+    for (const c of RING_COLORS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'color-swatch';
+      btn.style.background = c;
+      btn.setAttribute('aria-label', c);
+      btn.addEventListener('click', () => {
+        state.pickedColor = c;
+        syncAvatarUI();
+      });
+      colorGrid.appendChild(btn);
+    }
+
+    randomizeAvatar();
+  }
+
+  function syncAvatarUI() {
+    const prev = document.getElementById('avatar-preview');
+    prev.textContent = state.pickedEmoji;
+    prev.style.borderColor = state.pickedColor;
+
+    document.querySelectorAll('#emoji-grid .emoji-btn').forEach((b) => {
+      b.classList.toggle('selected', b.textContent === state.pickedEmoji);
+    });
+    document.querySelectorAll('#color-grid .color-swatch').forEach((b, i) => {
+      b.classList.toggle('selected', RING_COLORS[i] === state.pickedColor);
+    });
+  }
+
+  function randomizeAvatar() {
+    state.pickedEmoji = AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)];
+    state.pickedColor = RING_COLORS[Math.floor(Math.random() * RING_COLORS.length)];
+    syncAvatarUI();
+  }
+
+  async function handlePlayerSubmit(e) {
+    e.preventDefault();
+    if (!state.selectedEventId) return;
+    const nameInput = document.getElementById('player-name');
+    const name = nameInput.value.trim();
+    if (!name) {
+      showToast('Enter your player name!');
+      return;
+    }
+    try {
+      const res = await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/players`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          emoji: state.pickedEmoji,
+          color: state.pickedColor,
+        }),
+      });
+      showToast(`${res.player.emoji} ${res.player.name} joined the event!`);
+      nameInput.value = '';
+      randomizeAvatar();
+      await loadEventDetails(state.selectedEventId);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  }
+
+  const EXAMPLE_PROMPTS = [
+    'Read AGENTS.md and build a chaotic 1-2 player neon tank battle game with bouncing lasers, power-ups, and a 2-minute timer in a single index.html file.',
+    'Read AGENTS.md and create a 1-2 player retro pseudo-3D canyon speed racer with boost pads, rival drones, and a 2-minute score attack.',
+    'Read AGENTS.md and make a 2-player sumo bumper-bot arena where knocking rivals off a shrinking platform scores points over a 2-minute match.',
+    'Read AGENTS.md and build a fast 1-player synthwave asteroid miner where you grapple golden crystals before the 2-minute clock runs out.',
+  ];
+  let promptIdx = 0;
+
+  function slugifyName(s) {
+    return String(s || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+  }
+
+  function renderEventBrief(ev) {
+    const pillsEl = document.getElementById('event-brief-pills');
+    const notesEl = document.getElementById('event-brief-notes');
+    if (!pillsEl || !notesEl) return;
+
+    const s = ev?.settings || { powerTier: 2, stylePreset: 'freeform' };
+    const tierIdx = Math.max(0, Math.min(5, Number(s.powerTier ?? 2)));
+    const tierLabel = POWER_TIER_LABELS[tierIdx] || POWER_TIER_LABELS[2];
+    const styleLabel = STYLE_LABELS[s.stylePreset || 'freeform'] || STYLE_LABELS.freeform;
+
+    const pills = [
+      `<span class="brief-pill">${escapeHtml(tierLabel)}</span>`,
+      `<span class="brief-pill" style="background:rgba(0,245,212,0.12);border-color:rgba(0,245,212,0.4);color:var(--cyan)">${escapeHtml(styleLabel)}</span>`,
+    ];
+    if (s.themeNote) {
+      pills.push(`<span class="brief-pill" style="background:rgba(255,46,147,0.14);border-color:rgba(255,46,147,0.45);color:#ff8cc6">🎯 Theme: ${escapeHtml(s.themeNote)}</span>`);
+    }
+    pillsEl.innerHTML = pills.join('');
+
+    notesEl.textContent = s.machineNote
+      ? `Host machine: ${s.machineNote}`
+      : 'These event settings are automatically included in AGENTS.md & CLAUDE.md when you download the kit.';
+  }
+
+  function syncKitLinks() {
+    const nameInput = document.getElementById('kit-game-name');
+    const zipBtn = document.getElementById('btn-download-kit');
+    const zipLabel = document.getElementById('kit-zip-label');
+    const agentsLink = document.getElementById('link-agents-md');
+    const claudeLink = document.getElementById('link-claude-md');
+    if (!nameInput || !zipBtn) return;
+
+    const rawName = nameInput.value.trim();
+    const slug = slugifyName(rawName) || 'slopathlon-starter-kit';
+    const zipName = `${slug}.zip`;
+
+    const params = new URLSearchParams();
+    if (state.selectedEventId) params.set('eventId', state.selectedEventId);
+    if (rawName) params.set('name', rawName);
+    const qs = params.toString();
+
+    zipBtn.href = `/api/starter-kit.zip${qs ? `?${qs}` : ''}`;
+    zipBtn.setAttribute('download', zipName);
+    zipBtn.textContent = `⬇️ Download ${zipName}`;
+    if (zipLabel) zipLabel.textContent = zipName;
+
+    const mdQs = `download=1${qs ? `&${qs}` : ''}`;
+    if (agentsLink) agentsLink.href = `/starter-kit/AGENTS.md?${mdQs}`;
+    if (claudeLink) claudeLink.href = `/starter-kit/CLAUDE.md?${mdQs}`;
+
+    const promptEl = document.getElementById('example-prompt');
+    if (promptEl) {
+      if (rawName) {
+        promptEl.textContent = `Read AGENTS.md and build "${rawName}" as a fun 1-2 player couch arcade game in a single ${slug}.html file with a 2-minute timer and a Pause/Help menu.`;
+      } else {
+        promptEl.textContent = EXAMPLE_PROMPTS[promptIdx];
+      }
+    }
+  }
+
+  function initKitCustomizer() {
+    const nameInput = document.getElementById('kit-game-name');
+    if (!nameInput) return;
+    nameInput.addEventListener('input', syncKitLinks);
+    syncKitLinks();
+  }
+
+  function initPromptHelper() {
+    const textEl = document.getElementById('example-prompt');
+    const copyBtn = document.getElementById('btn-copy-prompt');
+    const nextBtn = document.getElementById('btn-next-prompt');
+    if (!textEl || !copyBtn || !nextBtn) return;
+
+    nextBtn.addEventListener('click', () => {
+      promptIdx = (promptIdx + 1) % EXAMPLE_PROMPTS.length;
+      textEl.textContent = EXAMPLE_PROMPTS[promptIdx];
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const prompt = textEl.textContent || EXAMPLE_PROMPTS[promptIdx];
+      try {
+        await navigator.clipboard.writeText(prompt);
+        showToast('📋 Prompt copied! Paste it into your AI coding agent.');
+      } catch {
+        // Fallback for non-HTTPS LAN origins where clipboard API may be restricted
+        const ta = document.createElement('textarea');
+        ta.value = prompt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('📋 Prompt copied! Paste it into your AI coding agent.');
+      }
+    });
+  }
+
+  // ============================================================
+  // Boot & Live Updates
+  // ============================================================
+  document.getElementById('event-select').addEventListener('change', (e) => {
+    state.selectedEventId = e.target.value;
+    loadEventDetails(state.selectedEventId);
+  });
+  document.getElementById('upload-form').addEventListener('submit', handleUploadSubmit);
+  document.getElementById('btn-cancel-edit').addEventListener('click', resetUploadForm);
+  document.getElementById('player-form').addEventListener('submit', handlePlayerSubmit);
+  document.getElementById('btn-randomize').addEventListener('click', randomizeAvatar);
+
+  initKitCustomizer();
+  initPromptHelper();
+  initDropZone();
+  initModePills();
+  initAvatarPicker();
+  loadEvents(false);
+
+  try {
+    const es = new EventSource('/api/stream');
+    es.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'refresh') loadEvents(true);
+      } catch {}
+    };
+  } catch {}
+})();

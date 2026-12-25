@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SLOPATHLON — Add Games &amp; Join Event</title>
+  <link rel="stylesheet" href="/upload.css" />
+</head>
+<body>
+  <div class="portal-wrap">
+    <header class="portal-header">
+      <div>
+        <div class="brand">🕹️ SLOPATHLON · ADD GAMES</div>
+        <p class="subtitle">Build a couch-arcade game with AI, upload it to the TV, or join the player roster</p>
+      </div>
+      <div class="header-right">
+        <label class="event-select-wrap">
+          <span>Active Event</span>
+          <select id="event-select" class="input select-input"></select>
+        </label>
+        <a href="/" class="btn btn-ghost">← 📺 TV Launcher</a>
+      </div>
+    </header>
+
+    <!-- HOW TO CREATE A GAME + STARTER KIT -->
+    <section class="card guide-card">
+      <div class="guide-head">
+        <div>
+          <h2>🛠️ How to Create a Slopathlon Game</h2>
+          <p class="muted">Zero setup needed — optionally customize your kit below, unzip it, point any AI coding agent at the folder, and upload the single HTML file.</p>
+        </div>
+        <a id="btn-download-kit" href="/api/starter-kit.zip" download="slopathlon-starter-kit.zip" class="btn btn-gold btn-download-kit">
+          ⬇️ Download slopathlon-starter-kit.zip
+        </a>
+      </div>
+
+      <!-- EVENT BRIEF + OPTIONAL GAME NAME FOR ZIP -->
+      <div class="kit-customizer kit-customizer-2col">
+        <div class="field">
+          <label for="kit-game-name">Your Game Name <span class="opt-tag">optional · names your zip &amp; folder</span></label>
+          <input id="kit-game-name" class="input" type="text" maxlength="64" placeholder="e.g. Neon Tank Chaos" />
+        </div>
+        <div class="event-brief-box">
+          <div class="event-brief-label">AUTO-INCLUDED EVENT SETTINGS (FROM HOST)</div>
+          <div id="event-brief-pills" class="event-brief-pills">
+            <span class="brief-pill">🍓 Raspberry Pi 500 / Everyday Laptop</span>
+            <span class="brief-pill">✨ Freeform Style</span>
+          </div>
+          <div id="event-brief-notes" class="muted" style="font-size:12px"></div>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-box">
+          <div class="step-num">STEP 1</div>
+          <h3>Download &amp; Unzip the Kit</h3>
+          <p class="muted">
+            Unzip <code id="kit-zip-label">slopathlon-starter-kit.zip</code> — it creates a ready-to-use folder containing
+            customized <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and <code>slop-sdk.js</code> (the input, audio &amp; scoring API).
+          </p>
+          <div class="kit-links">
+            <a id="link-agents-md" href="/starter-kit/AGENTS.md?download=1" class="btn btn-secondary btn-sm">AGENTS.md</a>
+            <a id="link-claude-md" href="/starter-kit/CLAUDE.md?download=1" class="btn btn-secondary btn-sm">CLAUDE.md</a>
+            <a href="/slop-sdk.js?download=1" class="btn btn-secondary btn-sm">slop-sdk.js</a>
+          </div>
+        </div>
+
+        <div class="step-box">
+          <div class="step-num">STEP 2</div>
+          <h3>Point an AI Agent at the Folder</h3>
+          <p class="muted">
+            Open that folder in <strong>Claude Code, Codex, Gemini, Cursor</strong>, or any AI coding tool and ask it to build a 2-minute couch arcade game!
+          </p>
+          <div class="prompt-box">
+            <div id="example-prompt" class="prompt-text">Read AGENTS.md and build a chaotic 1-2 player neon tank battle game with bouncing lasers, power-ups, and a 2-minute timer in a single index.html file.</div>
+            <div class="prompt-actions">
+              <button id="btn-copy-prompt" type="button" class="btn btn-cyan btn-sm">📋 Copy Prompt</button>
+              <button id="btn-next-prompt" type="button" class="btn btn-ghost btn-sm">🎲 Another Idea</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="step-box">
+          <div class="step-num">STEP 3</div>
+          <h3>Test &amp; Upload Your <code>.html</code></h3>
+          <p class="muted">
+            Open the generated <code>.html</code> file in your browser to quick-test it (it works offline with keyboard or Xbox controllers), then drag-and-drop it into the uploader below.
+          </p>
+          <div class="step-tip">⚡ Uploaded games appear on the living-room TV automatically!</div>
+        </div>
+      </div>
+
+      <details class="sdk-details">
+        <summary>Quick SDK Reference (<code>&lt;script src="/slop-sdk.js"&gt;&lt;/script&gt;</code>)</summary>
+        <div class="sdk-cheat">
+          <pre><code>const p1 = Slop.getInput(0); // { x, y, a, b, start } — Xbox Pad 1 or remappable keys (default WASD + Space/LShift)
+const p2 = Slop.getInput(1); // { x, y, a, b, start } — Xbox Pad 2 or remappable keys (default Arrows + Enter/RShift)
+Slop.openKeyConfig();        // Built-in keyboard remapper (also opened anytime with F2!)
+Slop.playBeep(660, 0.1, 'square'); // Instant 8-bit Web Audio sound effects
+Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary: 'Won in 1:12!' });</code></pre>
+        </div>
+      </details>
+    </section>
+
+    <div class="portal-grid">
+      <!-- LEFT COLUMN: UPLOAD GAME + EVENT OVERVIEW -->
+      <div class="col-main">
+        <!-- UPLOAD / UPDATE GAME CARD -->
+        <section class="card" id="upload-card">
+          <div class="card-head">
+            <h2 id="upload-card-title">🚀 Upload Your Game</h2>
+            <div style="display:flex;align-items:center;gap:8px">
+              <button id="btn-cancel-edit" type="button" class="btn btn-ghost btn-sm hidden">✕ Cancel Edit</button>
+              <span id="event-status-pill" class="badge badge-live">LIVE</span>
+            </div>
+          </div>
+
+          <form id="upload-form" class="form-stack">
+            <div class="field-row">
+              <div class="field">
+                <label for="game-title">Game Title *</label>
+                <input id="game-title" class="input" type="text" maxlength="64" required placeholder="e.g. Hyper Laser Pong" />
+              </div>
+              <div class="field">
+                <label for="game-author">Author *</label>
+                <input id="game-author" class="input" type="text" maxlength="40" required placeholder="Your name or team" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Player Mode *</label>
+              <div class="mode-pills" id="mode-pills">
+                <button type="button" class="mode-pill" data-mode="1P">1P Only</button>
+                <button type="button" class="mode-pill" data-mode="2P">2P Only</button>
+                <button type="button" class="mode-pill active" data-mode="1-2P">1–2P</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label id="file-field-label">Single-File HTML Game (.html) *</label>
+              <div id="drop-zone" class="drop-zone" tabindex="0">
+                <input id="game-file" type="file" accept=".html,.htm,text/html" hidden />
+                <div class="drop-icon">📄</div>
+                <div id="drop-title" class="drop-title">Drag &amp; drop your <code>.html</code> file here</div>
+                <div id="drop-sub" class="drop-sub">or click to browse · single self-contained file · max 15 MB</div>
+                <div id="sdk-check" class="sdk-check hidden"></div>
+              </div>
+            </div>
+
+            <button id="btn-upload" type="submit" class="btn btn-cyan btn-full">
+              ⚡ Upload to TV Arcade
+            </button>
+          </form>
+        </section>
+
+        <!-- EVENT OVERVIEW CARD -->
+        <section class="card">
+          <div class="card-head">
+            <h2>📋 Currently In This Event</h2>
+            <span id="event-counts" class="muted" style="font-size:13px">0 games · 0 players</span>
+          </div>
+          <div class="sub-section">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <h3 style="margin-bottom:0">Uploaded Games</h3>
+              <span class="muted" style="font-size:12px">⋮⋮ Drag to reorder tournament lineup</span>
+            </div>
+            <div id="games-list" class="mini-list"></div>
+          </div>
+          <div class="sub-section">
+            <h3>Players</h3>
+            <div id="players-list" class="roster-pills"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: JOIN AS PLAYER -->
+      <div class="col-side">
+        <section class="card">
+          <div class="card-head">
+            <h2>🎭 Join as a Player</h2>
+            <button id="btn-randomize" type="button" class="btn btn-magenta btn-sm">🎲 Randomize</button>
+          </div>
+          <p class="muted" style="margin-bottom: 14px;">
+            Join the couch tournament even if you aren't uploading a game!
+          </p>
+
+          <form id="player-form" class="form-stack">
+            <div class="avatar-row">
+              <div id="avatar-preview" class="avatar-preview">🦝</div>
+              <div class="field" style="flex:1">
+                <label for="player-name">Your Name</label>
+                <input id="player-name" class="input" type="text" maxlength="20" required placeholder="e.g. PixelFox" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Quick Avatar</label>
+              <div id="emoji-grid" class="emoji-grid"></div>
+            </div>
+
+            <div class="field">
+              <label>Ring Color</label>
+              <div id="color-grid" class="color-grid"></div>
+            </div>
+
+            <button type="submit" class="btn btn-gold btn-full">✅ Join Event Roster</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/upload.js"></script>
+</body>
+</html>

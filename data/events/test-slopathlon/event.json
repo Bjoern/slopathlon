@@ -1,0 +1,39 @@
+{
+  "id": "test-slopathlon",
+  "name": "Test Slopathlon",
+  "createdAt": "2026-12-25T00:00:00.000Z",
+  "status": "active",
+  "players": [
+    {
+      "id": "p_raccoon",
+      "name": "Raccoon",
+      "emoji": "🦝",
+      "color": "#00f5d4",
+      "createdAt": "2026-12-25T00:00:00.000Z"
+    },
+    {
+      "id": "p_dino",
+      "name": "Dino",
+      "emoji": "🦖",
+      "color": "#ff4d6d",
+      "createdAt": "2026-12-25T00:00:00.000Z"
+    },
+    {
+      "id": "p_my27ijkp_17m7dw41os5",
+      "name": "bjoern",
+      "emoji": "🧑‍🚀",
+      "color": "#8ac926",
+      "createdAt": "2026-12-24T23:42:44.377Z"
+    }
+  ],
+  "games": [
+    {
+      "id": "demo-dodge",
+      "title": "Neon Meteor Dodge",
+      "author": "Slopathlon Crew",
+      "playerMode": "1-2P",
+      "file": "demo-dodge.html",
+      "uploadedAt": "2026-12-25T00:00:00.000Z"
+    }
+  ]
+}
