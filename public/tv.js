@@ -993,24 +993,19 @@
     }
 
     try {
-      let res;
+      const payload = {
+        title,
+        author: author || 'Anonymous',
+        playerMode: state.editMode,
+      };
       if (file) {
-        const fd = new FormData();
-        fd.append('title', title);
-        fd.append('author', author || 'Anonymous');
-        fd.append('playerMode', state.editMode);
-        fd.append('file', file, file.name);
-        res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/games/${encodeURIComponent(game.id)}`, {
-          method: 'PUT',
-          body: fd,
-        });
-      } else {
-        res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/games/${encodeURIComponent(game.id)}`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ title, author: author || 'Anonymous', playerMode: state.editMode }),
-        });
+        payload.html = await file.text();
       }
+      const res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/games/${encodeURIComponent(game.id)}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
       state.selectedGame = res.game;
       sfx.notify();
       showToast(`Updated "${res.game.title}"!`);

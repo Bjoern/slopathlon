@@ -224,6 +224,7 @@ body {
 
 /* DROP ZONE */
 .drop-zone {
+  position: relative;
   border: 2px dashed #3f4f8c;
   border-radius: 14px;
   padding: 28px 18px;
@@ -231,6 +232,15 @@ body {
   background: rgba(11, 15, 30, 0.7);
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
+}
+
+.sr-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .drop-zone:hover,

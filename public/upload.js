@@ -37,6 +37,7 @@
     selectedEvent: null,
     playerMode: '1-2P',
     selectedFile: null,
+    selectedHtml: null,
     editingGameId: null,
     pickedEmoji: AVATAR_EMOJIS[0],
     pickedColor: RING_COLORS[0],
@@ -53,8 +54,16 @@
 
   async function api(path, opts) {
     const res = await fetch(path, opts);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const raw = await res.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = {};
+    }
+    if (!res.ok) {
+      throw new Error(data.error || raw.slice(0, 140) || `HTTP ${res.status}`);
+    }
     return data;
   }
 
@@ -211,12 +220,26 @@
     const zone = document.getElementById('drop-zone');
     const fileInput = document.getElementById('game-file');
 
-    zone.addEventListener('click', () => fileInput.click());
+    // Prevent click bubbling from hidden <input> back to drop-zone (fixes Safari double-trigger)
+    fileInput.addEventListener('click', (e) => e.stopPropagation());
+
+    zone.addEventListener('click', (e) => {
+      if (e.target !== fileInput) fileInput.click();
+    });
     zone.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         fileInput.click();
       }
+    });
+
+    // Prevent browser from navigating away if a file is dropped slightly outside the drop zone
+    ['dragover', 'drop'].forEach((evt) => {
+      window.addEventListener(evt, (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+          e.preventDefault();
+        }
+      });
     });
 
     ['dragenter', 'dragover'].forEach((evt) => {
@@ -245,11 +268,29 @@
   }
 
   async function handlePickedFile(file) {
-    if (!file.name.toLowerCase().endsWith('.html') && !file.name.toLowerCase().endsWith('.htm')) {
+    const lowerName = (file.name || '').toLowerCase();
+    const isHtmlMime = (file.type || '').toLowerCase().includes('html');
+    if (!lowerName.endsWith('.html') && !lowerName.endsWith('.htm') && !isHtmlMime) {
       showToast('Please select a single-file .html game.');
       return;
     }
+
+    // Read file content into memory right away (avoids Safari multipart bugs & ERR_UPLOAD_FILE_CHANGED)
+    let text = '';
+    try {
+      text = await file.text();
+    } catch (err) {
+      showToast(`Could not read file: ${err.message}`);
+      return;
+    }
+
+    if (!text.trim()) {
+      showToast('The selected HTML file is empty.');
+      return;
+    }
+
     state.selectedFile = file;
+    state.selectedHtml = text;
 
     const zone = document.getElementById('drop-zone');
     zone.classList.add('has-file');
@@ -268,19 +309,14 @@
 
     // Helpful check for Slop SDK usage
     const sdkEl = document.getElementById('sdk-check');
-    try {
-      const text = await file.text();
-      const hasSdk = text.includes('slop-sdk.js') || text.includes('SLOP_RESULT') || text.includes('Slop.finish');
-      sdkEl.classList.remove('hidden', 'ok', 'warn');
-      if (hasSdk) {
-        sdkEl.classList.add('ok');
-        sdkEl.textContent = '✓ Slopathlon SDK detected';
-      } else {
-        sdkEl.classList.add('warn');
-        sdkEl.textContent = "ℹ️ No slop-sdk.js detected (still playable — use Judge's Override for scores)";
-      }
-    } catch {
-      sdkEl.classList.add('hidden');
+    const hasSdk = text.includes('slop-sdk.js') || text.includes('SLOP_RESULT') || text.includes('Slop.finish');
+    sdkEl.classList.remove('hidden', 'ok', 'warn');
+    if (hasSdk) {
+      sdkEl.classList.add('ok');
+      sdkEl.textContent = '✓ Slopathlon SDK detected';
+    } else {
+      sdkEl.classList.add('warn');
+      sdkEl.textContent = "ℹ️ No slop-sdk.js detected (still playable — use Judge's Override for scores)";
     }
   }
 
@@ -297,6 +333,7 @@
   function enterEditGameMode(game) {
     state.editingGameId = game.id;
     state.selectedFile = null;
+    state.selectedHtml = null;
     state.playerMode = game.playerMode || '1-2P';
 
     document.getElementById('upload-card').classList.add('editing-mode');
@@ -322,6 +359,7 @@
   function resetUploadForm() {
     state.editingGameId = null;
     state.selectedFile = null;
+    state.selectedHtml = null;
     document.getElementById('upload-card').classList.remove('editing-mode');
     document.getElementById('upload-card-title').textContent = '🚀 Upload Your Game';
     document.getElementById('btn-cancel-edit').classList.add('hidden');
@@ -370,29 +408,40 @@
     btn.textContent = state.editingGameId ? 'Saving...' : 'Uploading...';
 
     try {
+      let htmlContent = state.selectedHtml;
+      if (!htmlContent && state.selectedFile) {
+        htmlContent = await state.selectedFile.text();
+      }
+
       if (state.editingGameId) {
-        const fd = new FormData();
-        fd.append('title', title);
-        fd.append('author', author);
-        fd.append('playerMode', state.playerMode);
-        if (state.selectedFile) {
-          fd.append('file', state.selectedFile, state.selectedFile.name);
-        }
+        const payload = {
+          title,
+          author,
+          playerMode: state.playerMode,
+        };
+        if (htmlContent) payload.html = htmlContent;
         await api(
           `/api/events/${encodeURIComponent(state.selectedEventId)}/games/${encodeURIComponent(state.editingGameId)}`,
-          { method: 'PUT', body: fd }
+          {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
         );
         showToast(`💾 Updated "${title}" — live on the TV!`);
       } else {
-        const fd = new FormData();
-        fd.append('title', title);
-        fd.append('author', author);
-        fd.append('playerMode', state.playerMode);
-        fd.append('file', state.selectedFile, state.selectedFile.name);
-
+        if (!htmlContent || !htmlContent.trim()) {
+          throw new Error('Could not read HTML file content. Please re-select the file.');
+        }
         await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/games`, {
           method: 'POST',
-          body: fd,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            author,
+            playerMode: state.playerMode,
+            html: htmlContent,
+          }),
         });
         showToast(`🎮 "${title}" uploaded — live on the TV!`);
       }
@@ -400,6 +449,7 @@
       resetUploadForm();
       await loadEventDetails(state.selectedEventId);
     } catch (err) {
+      console.error('[Slopathlon Upload Error]', err);
       showToast(`${state.editingGameId ? 'Update' : 'Upload'} failed: ${err.message}`);
     } finally {
       btn.disabled = false;

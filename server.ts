@@ -195,31 +195,39 @@ function getContentType(path: string): string {
 }
 
 function getLanUrls(port: number): string[] {
-  const urls: string[] = [];
+  const ranked: { url: string; priority: number }[] = [];
   try {
     const ifaces = Deno.networkInterfaces();
     for (const iface of ifaces) {
-      if (iface.family === "IPv4" && !iface.address.startsWith("127.")) {
-        // Prefer private LAN ranges (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
-        const addr = iface.address;
-        if (
-          addr.startsWith("192.168.") ||
-          addr.startsWith("10.") ||
-          /^172\.(1[6-9]|2\d|3[0-1])\./.test(addr)
-        ) {
-          urls.unshift(`http://${addr}:${port}`);
-        } else {
-          urls.push(`http://${addr}:${port}`);
-        }
-      }
+      if (iface.family !== "IPv4") continue;
+      const addr = iface.address;
+      if (addr.startsWith("127.") || addr.startsWith("169.254.")) continue;
+
+      const name = (iface.name || "").toLowerCase();
+      const isVirtual = /^(utun|tun|tap|wg|docker|br-|veth|bridge|awdl|llw|lo)/.test(name);
+      const isPrimaryNic = /^(en0|en1|wlan0|eth0|wi-fi|ethernet)/.test(name);
+      const isPrivate =
+        addr.startsWith("192.168.") ||
+        addr.startsWith("10.") ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(addr);
+
+      let priority = 50;
+      if (isPrimaryNic && isPrivate) priority = 1;
+      else if (isPrivate && !isVirtual) priority = 10;
+      else if (isPrivate) priority = 30;
+      else if (!isVirtual) priority = 40;
+
+      ranked.push({ url: `http://${addr}:${port}`, priority });
     }
   } catch {
     // Fallback if networkInterfaces is unavailable
   }
+  ranked.sort((a, b) => a.priority - b.priority);
+  const urls = Array.from(new Set(ranked.map((r) => r.url)));
   if (urls.length === 0) {
     urls.push(`http://localhost:${port}`);
   }
-  return Array.from(new Set(urls));
+  return urls;
 }
 
 // ============================================================
@@ -969,6 +977,16 @@ async function serveStaticFile(filePath: string, downloadName?: string): Promise
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
+  try {
+    return await routeRequest(req);
+  } catch (err) {
+    console.error("[Slopathlon Server Error]", req.method, req.url, err);
+    const msg = err instanceof Error ? err.message : String(err);
+    return errorResponse(`Server error: ${msg}`, 500);
+  }
+}
+
+async function routeRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method.toUpperCase();
@@ -1344,17 +1362,23 @@ export async function handleRequest(req: Request): Promise<Response> {
 
       const ct = req.headers.get("content-type") || "";
       if (ct.includes("multipart/form-data")) {
-        const form = await req.formData();
+        let form: FormData;
+        try {
+          form = await req.formData();
+        } catch (err) {
+          return errorResponse(`Could not parse uploaded form data: ${err instanceof Error ? err.message : err}`);
+        }
         title = String(form.get("title") || "").trim();
         author = String(form.get("author") || "").trim();
         const pm = String(form.get("playerMode") || "1-2P").trim();
         if (pm === "1P" || pm === "2P" || pm === "1-2P") playerMode = pm;
 
         const file = form.get("file");
-        if (!(file instanceof File)) {
+        if (!file || typeof file === "string") {
           return errorResponse("HTML game file is required");
         }
-        if (!file.name.toLowerCase().endsWith(".html") && !file.name.toLowerCase().endsWith(".htm")) {
+        const fname = (file.name || "game.html").toLowerCase();
+        if (!fname.endsWith(".html") && !fname.endsWith(".htm")) {
           return errorResponse("Game must be a single .html file");
         }
         if (file.size > 15 * 1024 * 1024) {
@@ -1373,6 +1397,9 @@ export async function handleRequest(req: Request): Promise<Response> {
         const pm = String(body.playerMode || "1-2P").trim();
         if (pm === "1P" || pm === "2P" || pm === "1-2P") playerMode = pm;
         htmlContent = String(body.html || "");
+        if (htmlContent.length > 15 * 1024 * 1024) {
+          return errorResponse("Game file exceeds 15 MB limit");
+        }
       }
 
       if (!title) return errorResponse("Game title is required");
@@ -1450,7 +1477,12 @@ export async function handleRequest(req: Request): Promise<Response> {
       let nextHtml: string | null = null;
 
       if (ct.includes("multipart/form-data")) {
-        const form = await req.formData();
+        let form: FormData;
+        try {
+          form = await req.formData();
+        } catch (err) {
+          return errorResponse(`Could not parse uploaded form data: ${err instanceof Error ? err.message : err}`);
+        }
         const t = String(form.get("title") || "").trim();
         const a = String(form.get("author") || "").trim();
         const pm = String(form.get("playerMode") || "").trim();
@@ -1459,8 +1491,9 @@ export async function handleRequest(req: Request): Promise<Response> {
         if (pm === "1P" || pm === "2P" || pm === "1-2P") nextMode = pm;
 
         const file = form.get("file");
-        if (file instanceof File && file.size > 0) {
-          if (!file.name.toLowerCase().endsWith(".html") && !file.name.toLowerCase().endsWith(".htm")) {
+        if (file && typeof file !== "string" && file.size > 0) {
+          const fname = (file.name || "game.html").toLowerCase();
+          if (!fname.endsWith(".html") && !fname.endsWith(".htm")) {
             return errorResponse("Game must be a single .html file");
           }
           if (file.size > 15 * 1024 * 1024) {
