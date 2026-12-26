@@ -155,32 +155,85 @@ Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary
 
         <!-- EVENT OVERVIEW CARD -->
         <section class="card">
-          <div class="card-head">
-            <h2>📋 Currently In This Event</h2>
-            <span id="event-counts" class="muted" style="font-size:13px">0 games · 0 players</span>
+          <div class="card-head" style="flex-wrap:wrap">
+            <div>
+              <h2>📋 Currently In This Event</h2>
+              <span id="event-counts" class="muted" style="font-size:13px">0 games · 0 players</span>
+            </div>
+            <button id="btn-export-event" type="button" class="btn btn-magenta btn-sm" title="Choose which games and players to bundle into a standalone offline HTML page">
+              📦 Export Offline Tournament
+            </button>
+          </div>
+
+          <!-- SELECTIVE OFFLINE EXPORT DRAWER -->
+          <div id="export-drawer" class="export-drawer hidden">
+            <div class="export-drawer-head">
+              <div>
+                <strong>📦 Customize Offline Tournament Export</strong>
+                <div id="export-drawer-summary" class="muted" style="font-size:12px">Pick which games &amp; players to bundle into one zero-server .html file.</div>
+              </div>
+              <button id="btn-export-close" type="button" class="btn btn-ghost btn-sm">✕</button>
+            </div>
+            <div class="export-drawer-grid">
+              <div class="export-col">
+                <div class="export-col-head">
+                  <span>GAMES</span>
+                  <div class="export-mini-btns">
+                    <button id="btn-exp-games-all" type="button" class="btn-link">Select All</button>
+                    <span>·</span>
+                    <button id="btn-exp-games-none" type="button" class="btn-link">Deselect All</button>
+                  </div>
+                </div>
+                <div id="exp-games-chips" class="export-chips"></div>
+              </div>
+              <div class="export-col">
+                <div class="export-col-head">
+                  <span>PLAYERS</span>
+                  <div class="export-mini-btns">
+                    <button id="btn-exp-players-all" type="button" class="btn-link">Select All</button>
+                    <span>·</span>
+                    <button id="btn-exp-players-none" type="button" class="btn-link">Deselect All</button>
+                  </div>
+                </div>
+                <div id="exp-players-chips" class="export-chips"></div>
+              </div>
+            </div>
+            <div class="export-drawer-foot">
+              <label class="export-score-check">
+                <input id="exp-include-scores" type="checkbox" checked />
+                <span>Include party scores &amp; leaderboard</span>
+              </label>
+              <a id="btn-exp-download" href="#" class="btn btn-gold btn-sm">⬇️ Download Offline .html</a>
+            </div>
           </div>
           <div class="sub-section">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
               <h3 style="margin-bottom:0">Uploaded Games</h3>
-              <span class="muted" style="font-size:12px">⋮⋮ Drag to reorder tournament lineup</span>
+              <span class="muted" style="font-size:12px">⋮⋮ Drag to reorder · ⬇️ Download standalone</span>
             </div>
             <div id="games-list" class="mini-list"></div>
           </div>
           <div class="sub-section">
-            <h3>Players</h3>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <h3 style="margin-bottom:0">Players</h3>
+              <span class="muted" style="font-size:12px">Click ✏️ to edit or ✕ to remove</span>
+            </div>
             <div id="players-list" class="roster-pills"></div>
           </div>
         </section>
       </div>
 
-      <!-- RIGHT COLUMN: JOIN AS PLAYER -->
+      <!-- RIGHT COLUMN: JOIN / EDIT PLAYER -->
       <div class="col-side">
-        <section class="card">
+        <section class="card" id="player-card">
           <div class="card-head">
-            <h2>🎭 Join as a Player</h2>
-            <button id="btn-randomize" type="button" class="btn btn-magenta btn-sm">🎲 Randomize</button>
+            <h2 id="player-card-title">🎭 Join as a Player</h2>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button id="btn-cancel-player-edit" type="button" class="btn btn-ghost btn-sm hidden">✕ Cancel</button>
+              <button id="btn-randomize" type="button" class="btn btn-magenta btn-sm">🎲 Randomize</button>
+            </div>
           </div>
-          <p class="muted" style="margin-bottom: 14px;">
+          <p id="player-card-sub" class="muted" style="margin-bottom: 14px;">
             Join the couch tournament even if you aren't uploading a game!
           </p>
 
@@ -194,7 +247,11 @@ Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary
             </div>
 
             <div class="field">
-              <label>Quick Avatar</label>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <label>Avatar Icon</label>
+                <input id="player-custom-emoji" class="input input-emoji-sm" type="text" maxlength="8" placeholder="Or type emoji" />
+              </div>
+              <div id="emoji-cats" class="emoji-cats"></div>
               <div id="emoji-grid" class="emoji-grid"></div>
             </div>
 
@@ -203,7 +260,7 @@ Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary
               <div id="color-grid" class="color-grid"></div>
             </div>
 
-            <button type="submit" class="btn btn-gold btn-full">✅ Join Event Roster</button>
+            <button id="btn-player-submit" type="submit" class="btn btn-gold btn-full">✅ Join Event Roster</button>
           </form>
         </section>
       </div>

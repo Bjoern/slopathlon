@@ -45,6 +45,8 @@
   let finishedOnce = false;
   let abortHoldFrames = 0;
   let abortSent = false;
+  let bridgedPads = [];
+  let gamepadApiBlocked = false;
 
   // Key Config Modal state
   let configOverlay = null;
@@ -138,9 +140,12 @@
   });
 
   global.addEventListener('message', function (e) {
-    if (e.data && e.data.type === 'SLOP_KEYBINDS_UPDATED' && e.data.bindings) {
+    if (!e.data || typeof e.data !== 'object') return;
+    if (e.data.type === 'SLOP_KEYBINDS_UPDATED' && e.data.bindings) {
       bindings = cloneBindings(e.data.bindings);
       if (configOverlay) renderKeyConfigButtons();
+    } else if (e.data.type === 'SLOP_GAMEPAD_STATE' && Array.isArray(e.data.pads)) {
+      bridgedPads = e.data.pads;
     }
   });
 
@@ -215,19 +220,34 @@
     return Math.max(-1, Math.min(1, sign * scaled));
   }
 
-  function readGamepad(playerIndex) {
-    const getPads =
-      navigator.getGamepads || navigator.webkitGetGamepads || null;
-    if (!getPads) return null;
-    const pads = getPads.call(navigator);
-    if (!pads) return null;
-
-    const connected = [];
-    for (let i = 0; i < pads.length; i++) {
-      if (pads[i] && pads[i].connected) {
-        connected.push(pads[i]);
+  function getSafeConnectedPads() {
+    if (!gamepadApiBlocked) {
+      const getPads =
+        navigator.getGamepads || navigator.webkitGetGamepads || null;
+      if (getPads) {
+        try {
+          const pads = getPads.call(navigator);
+          if (pads) {
+            const connected = [];
+            for (let i = 0; i < pads.length; i++) {
+              if (pads[i] && pads[i].connected) {
+                connected.push(pads[i]);
+              }
+            }
+            if (connected.length > 0) return connected;
+          }
+        } catch (_err) {
+          // Permissions policy blocks navigator.getGamepads() inside file:// srcdoc iframes;
+          // fall back seamlessly to parent-bridged gamepad state.
+          gamepadApiBlocked = true;
+        }
       }
     }
+    return bridgedPads;
+  }
+
+  function readGamepad(playerIndex) {
+    const connected = getSafeConnectedPads();
     return connected[playerIndex] || null;
   }
 
@@ -238,16 +258,14 @@
   }
 
   function checkGamepadAbort() {
-    const getPads =
-      navigator.getGamepads || navigator.webkitGetGamepads || null;
-    if (!getPads || !global.parent || global.parent === global) return;
-    const pads = getPads.call(navigator);
-    if (!pads) return;
+    if (!global.parent || global.parent === global) return;
+    const connected = getSafeConnectedPads();
+    if (!connected || connected.length === 0) return;
 
     let comboHeld = false;
-    for (let i = 0; i < pads.length; i++) {
-      const p = pads[i];
-      if (p && p.connected && btnPressed(p, 8) && btnPressed(p, 9)) {
+    for (let i = 0; i < connected.length; i++) {
+      const p = connected[i];
+      if (p && btnPressed(p, 8) && btnPressed(p, 9)) {
         comboHeld = true;
         break;
       }
@@ -571,6 +589,18 @@
   }
 
   function getConfig() {
+    if (global.__SLOP_CONFIG__ && typeof global.__SLOP_CONFIG__ === 'object') {
+      const c = global.__SLOP_CONFIG__;
+      const pCount = parseInt(String(c.players || ''), 10);
+      return {
+        mode: c.mode || 'standalone',
+        players: pCount === 1 || pCount === 2 ? pCount : null,
+        p1Name: c.p1Name || 'P1',
+        p2Name: c.p2Name || 'P2',
+        p1Color: c.p1Color || '#00f5d4',
+        p2Color: c.p2Color || '#ff4d6d',
+      };
+    }
     const params = new URLSearchParams(global.location ? global.location.search : '');
     const playersParam = parseInt(params.get('players') || '', 10);
     return {

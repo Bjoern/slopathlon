@@ -42,7 +42,7 @@ interface TournamentMatch {
 }
 
 interface TournamentState {
-  status: "running" | "finished";
+  status: "running" | "paused" | "finished";
   startedAt: string;
   finishedAt?: string;
   currentIndex: number;
@@ -514,16 +514,27 @@ async function saveScores(eventId: string, scores: ScoresFile): Promise<void> {
   await writeJson(scoresFile(eventId), scores);
 }
 
-function buildTournamentMatches(event: EventData, shuffleGames: boolean): TournamentMatch[] {
-  const games = [...event.games];
-  if (shuffleGames) {
+function buildTournamentMatches(
+  event: EventData,
+  opts: { shuffleGames?: boolean; gameIds?: string[]; playerIds?: string[] } = {}
+): TournamentMatch[] {
+  let games = [...event.games];
+  if (Array.isArray(opts.gameIds) && opts.gameIds.length > 0) {
+    const allowG = new Set(opts.gameIds);
+    games = games.filter((g) => allowG.has(g.id));
+  }
+  if (opts.shuffleGames) {
     for (let i = games.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [games[i], games[j]] = [games[j], games[i]];
     }
   }
 
-  const players = [...event.players];
+  let players = [...event.players];
+  if (Array.isArray(opts.playerIds) && opts.playerIds.length > 0) {
+    const allowP = new Set(opts.playerIds);
+    players = players.filter((p) => allowP.has(p.id));
+  }
   const matches: TournamentMatch[] = [];
   if (games.length === 0 || players.length === 0) return matches;
 
@@ -582,6 +593,141 @@ function advanceTournamentPointer(tournament: TournamentState): void {
   } else {
     tournament.currentIndex = nextIdx;
   }
+}
+
+// ============================================================
+// Standalone HTML Export Builders (Zero-Server Offline Mode)
+// ============================================================
+function escapeInlineScript(js: string): string {
+  return js.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--");
+}
+
+function escapeInlineStyle(css: string): string {
+  return css.replace(/<\/style/gi, "<\\/style");
+}
+
+function safeJsonForScript(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function inlineSlopSdkIntoGameHtml(gameHtml: string, sdkSource: string): string {
+  const inlineTag = `<script>\n/* Slopathlon SDK (Inlined for Standalone Offline Play) */\n${escapeInlineScript(sdkSource)}\n</script>`;
+  const sdkRe = /<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?slop-sdk\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi;
+  if (sdkRe.test(gameHtml)) {
+    return gameHtml.replace(sdkRe, () => inlineTag);
+  }
+  if (/<\/head>/i.test(gameHtml)) {
+    return gameHtml.replace(/<\/head>/i, () => `${inlineTag}\n</head>`);
+  }
+  if (/<body\b[^>]*>/i.test(gameHtml)) {
+    return gameHtml.replace(/<body\b[^>]*>/i, (m) => `${m}\n${inlineTag}`);
+  }
+  return `${inlineTag}\n${gameHtml}`;
+}
+
+interface ExportOptions {
+  gameIds?: string[] | null; // null/undefined = all games
+  playerIds?: string[] | null; // null/undefined = all players, [] = 0 players
+  includeScores?: boolean;
+}
+
+async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = {}): Promise<string> {
+  const [indexHtml, tvCss, tvJs, sdkJs, adapterJs, rawScores] = await Promise.all([
+    Deno.readTextFile(`${PUBLIC_DIR}/index.html`),
+    Deno.readTextFile(`${PUBLIC_DIR}/tv.css`),
+    Deno.readTextFile(`${PUBLIC_DIR}/tv.js`),
+    Deno.readTextFile(`${STARTER_DIR}/slop-sdk.js`),
+    Deno.readTextFile(`${PUBLIC_DIR}/standalone-adapter.js`),
+    loadScores(event.id),
+  ]);
+
+  const selectedGames =
+    opts.gameIds != null
+      ? event.games.filter((g) => opts.gameIds!.includes(g.id))
+      : [...event.games];
+  const selectedPlayers =
+    opts.playerIds != null
+      ? event.players.filter((p) => opts.playerIds!.includes(p.id))
+      : [...event.players];
+
+  const gameIdSet = new Set(selectedGames.map((g) => g.id));
+  const playerIdSet = new Set(selectedPlayers.map((p) => p.id));
+  const includeScores = opts.includeScores !== false;
+  const isFullExport =
+    selectedGames.length === event.games.length &&
+    selectedPlayers.length === event.players.length &&
+    includeScores;
+
+  const filteredRuns: ScoreRun[] = includeScores
+    ? rawScores.runs
+        .filter((r) => gameIdSet.has(r.gameId))
+        .map((r) => {
+          const entries = r.entries.filter((e) => playerIdSet.has(e.playerId));
+          const winnerPlayerId =
+            r.winnerPlayerId && playerIdSet.has(r.winnerPlayerId)
+              ? r.winnerPlayerId
+              : null;
+          return { ...r, entries, winnerPlayerId };
+        })
+        .filter((r) => r.entries.length > 0)
+    : [];
+
+  const exportedEvent: EventData = {
+    ...event,
+    games: selectedGames,
+    players: selectedPlayers,
+    tournament: isFullExport ? (event.tournament || null) : null,
+  };
+
+  const gameFiles: Record<string, string> = {};
+  for (const g of selectedGames) {
+    const fpath = `${gamesDir(event.id)}/${g.file}`;
+    if (await exists(fpath)) {
+      gameFiles[g.file] = await Deno.readTextFile(fpath);
+    }
+  }
+
+  const bundle = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    event: exportedEvent,
+    scores: { runs: filteredRuns },
+    gameFiles,
+    slopSdkSource: sdkJs,
+    powerTiers: POWER_TIERS,
+    stylePresets: Object.entries(STYLE_PRESETS).map(([id, v]) => ({ id, label: v.label })),
+  };
+
+  let out = indexHtml;
+  // Update document title
+  out = out.replace(
+    /<title>[\s\S]*?<\/title>/i,
+    () => `<title>${exportedEvent.name.replace(/[<>&]/g, "")} — Slopathlon Offline Edition</title>`
+  );
+  // Inline stylesheet
+  out = out.replace(
+    /<link\b[^>]*href=["']\/tv\.css["'][^>]*>/i,
+    () => `<style>\n${escapeInlineStyle(tvCss)}\n</style>`
+  );
+  // Replace external script tags with embedded bundle + standalone adapter + inlined SDK + TV app
+  const combinedScripts = [
+    `<script>window.__SLOP_BUNDLE__ = ${safeJsonForScript(bundle)};</script>`,
+    `<script>\n${escapeInlineScript(sdkJs)}\n</script>`,
+    `<script>\n${escapeInlineScript(adapterJs)}\n</script>`,
+    `<script>\n${escapeInlineScript(tvJs)}\n</script>`,
+  ].join("\n");
+
+  out = out.replace(
+    /<script\s+src=["']\/slop-sdk\.js["']><\/script>\s*<script\s+src=["']\/qr\.js["']><\/script>\s*<script\s+src=["']\/tv\.js["']><\/script>/i,
+    () => combinedScripts
+  );
+
+  return out;
 }
 
 // ============================================================
@@ -1398,13 +1544,95 @@ async function routeRequest(req: Request): Promise<Response> {
       return jsonResponse({ player }, 201);
     }
 
+    // GET /api/events/:id/export (Standalone zero-server HTML archive; supports ?games=&players=&scores=)
+    if (method === "GET" && sub === "export") {
+      const gamesParam = url.searchParams.get("games");
+      const playersParam = url.searchParams.get("players");
+      const scoresParam = url.searchParams.get("scores");
+
+      const gameIds =
+        gamesParam === null
+          ? null
+          : gamesParam === "__none__" || gamesParam.trim() === ""
+          ? []
+          : gamesParam.split(",").map((s) => s.trim()).filter(Boolean);
+
+      const playerIds =
+        playersParam === null
+          ? null
+          : playersParam === "__none__" || playersParam.trim() === ""
+          ? []
+          : playersParam.split(",").map((s) => s.trim()).filter(Boolean);
+
+      const includeScores = scoresParam !== "0" && scoresParam !== "false";
+
+      const html = await buildStandaloneEventHtml(ev, {
+        gameIds,
+        playerIds,
+        includeScores,
+      });
+      const filename = `${slugify(ev.name, ev.id)}-slopathlon.html`;
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-disposition": `attachment; filename="${filename}"`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+
+    // PUT /api/events/:id/players/:playerId
+    const singlePlayerMatch = sub.match(/^players\/([a-z0-9_-]+)$/i);
+    if (method === "PUT" && singlePlayerMatch) {
+      const pid = singlePlayerMatch[1];
+      const player = ev.players.find((p) => p.id === pid);
+      if (!player) return errorResponse("Player not found", 404);
+      let body: { name?: string; emoji?: string; color?: string };
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse("Invalid JSON body");
+      }
+      if (typeof body.name === "string") {
+        const trimmed = body.name.trim().slice(0, 24);
+        if (!trimmed) return errorResponse("Player name cannot be empty");
+        player.name = trimmed;
+      }
+      if (typeof body.emoji === "string" && body.emoji.trim()) {
+        player.emoji = body.emoji.trim().slice(0, 8);
+      }
+      if (typeof body.color === "string" && /^#[0-9a-f]{6}$/i.test(body.color)) {
+        player.color = body.color;
+      }
+      await saveEvent(ev);
+      broadcastUpdate("player-updated", ev.id);
+      return jsonResponse({ player });
+    }
+
     // DELETE /api/events/:id/players/:playerId
-    const delPlayerMatch = sub.match(/^players\/([a-z0-9_-]+)$/i);
-    if (method === "DELETE" && delPlayerMatch) {
-      const pid = delPlayerMatch[1];
+    if (method === "DELETE" && singlePlayerMatch) {
+      const pid = singlePlayerMatch[1];
       const before = ev.players.length;
       ev.players = ev.players.filter((p) => p.id !== pid);
       if (ev.players.length === before) return errorResponse("Player not found", 404);
+      // Clean pending tournament matches referencing the removed player
+      if (ev.tournament && ev.tournament.status !== "finished") {
+        const cleaned: TournamentMatch[] = [];
+        for (const m of ev.tournament.matches) {
+          if (m.status !== "pending") {
+            cleaned.push(m);
+            continue;
+          }
+          const remaining = m.playerIds.filter((id) => id !== pid);
+          const game = ev.games.find((g) => g.id === m.gameId);
+          if (remaining.length === 0) continue;
+          if (game && game.playerMode === "2P" && remaining.length < 2) continue;
+          cleaned.push({ ...m, playerIds: remaining });
+        }
+        ev.tournament.matches = cleaned;
+        advanceTournamentPointer(ev.tournament);
+      }
       await saveEvent(ev);
       broadcastUpdate("player-removed", ev.id);
       return jsonResponse({ ok: true });
@@ -1599,13 +1827,37 @@ async function routeRequest(req: Request): Promise<Response> {
       return jsonResponse({ game: target });
     }
 
+    // GET /api/events/:id/games/:gameId/export (Standalone single-game HTML with inlined SDK)
+    const exportGameMatch = sub.match(/^games\/([a-z0-9_-]+)\/export$/i);
+    if (method === "GET" && exportGameMatch) {
+      const gid = exportGameMatch[1];
+      const target = ev.games.find((g) => g.id === gid);
+      if (!target) return errorResponse("Game not found", 404);
+      const gamePath = `${gamesDir(ev.id)}/${target.file}`;
+      if (!(await exists(gamePath))) return errorResponse("Game file missing", 404);
+      const [rawHtml, sdkJs] = await Promise.all([
+        Deno.readTextFile(gamePath),
+        Deno.readTextFile(`${STARTER_DIR}/slop-sdk.js`),
+      ]);
+      const standaloneHtml = inlineSlopSdkIntoGameHtml(rawHtml, sdkJs);
+      const dlName = `${slugify(target.title, target.id)}.html`;
+      return new Response(standaloneHtml, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-disposition": `attachment; filename="${dlName}"`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+
     // DELETE /api/events/:id/games/:gameId
     if (method === "DELETE" && modGameMatch) {
       const gid = modGameMatch[1];
       const target = ev.games.find((g) => g.id === gid);
       if (!target) return errorResponse("Game not found", 404);
       ev.games = ev.games.filter((g) => g.id !== gid);
-      if (ev.tournament && ev.tournament.status === "running") {
+      if (ev.tournament && ev.tournament.status !== "finished") {
         ev.tournament.matches = ev.tournament.matches.filter(
           (m) => !(m.gameId === gid && m.status === "pending")
         );
@@ -1632,13 +1884,20 @@ async function routeRequest(req: Request): Promise<Response> {
       if (ev.players.length === 0) {
         return errorResponse("Add at least 1 player before starting a tournament");
       }
-      let body: { shuffleGames?: boolean } = {};
+      let body: { shuffleGames?: boolean; gameIds?: string[]; playerIds?: string[] } = {};
       try {
         body = await req.json();
       } catch {
         // optional
       }
-      const matches = buildTournamentMatches(ev, Boolean(body.shuffleGames));
+      const matches = buildTournamentMatches(ev, {
+        shuffleGames: Boolean(body.shuffleGames),
+        gameIds: Array.isArray(body.gameIds) ? body.gameIds.map(String) : undefined,
+        playerIds: Array.isArray(body.playerIds) ? body.playerIds.map(String) : undefined,
+      });
+      if (matches.length === 0) {
+        return errorResponse("Select at least 1 game and 1 player for the tournament");
+      }
       ev.tournament = {
         status: "running",
         startedAt: new Date().toISOString(),
@@ -1650,9 +1909,90 @@ async function routeRequest(req: Request): Promise<Response> {
       return jsonResponse({ tournament: ev.tournament }, 201);
     }
 
+    // POST /api/events/:id/tournament/pause (Switch to Free Play while preserving progress)
+    if (method === "POST" && sub === "tournament/pause") {
+      if (!ev.tournament || ev.tournament.status === "finished") {
+        return errorResponse("No active tournament to pause", 400);
+      }
+      ev.tournament.status = "paused";
+      await saveEvent(ev);
+      broadcastUpdate("tournament-updated", ev.id);
+      return jsonResponse({ tournament: ev.tournament });
+    }
+
+    // POST /api/events/:id/tournament/resume (Return from Free Play into Tournament)
+    if (method === "POST" && sub === "tournament/resume") {
+      if (!ev.tournament) {
+        return errorResponse("No tournament to resume", 400);
+      }
+      const cur = ev.tournament.matches[ev.tournament.currentIndex];
+      if (!cur || cur.status !== "pending") {
+        advanceTournamentPointer(ev.tournament);
+      }
+      if (ev.tournament.status !== "finished") {
+        ev.tournament.status = "running";
+      }
+      await saveEvent(ev);
+      broadcastUpdate("tournament-updated", ev.id);
+      return jsonResponse({ tournament: ev.tournament });
+    }
+
+    // POST /api/events/:id/tournament/jump (Jump to or replay a specific match)
+    if (method === "POST" && sub === "tournament/jump") {
+      if (!ev.tournament) return errorResponse("No tournament active", 400);
+      let body: { matchId?: string; replay?: boolean } = {};
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse("Invalid JSON body");
+      }
+      const idx = ev.tournament.matches.findIndex((m) => m.id === body.matchId);
+      if (idx < 0) return errorResponse("Match not found", 404);
+      const target = ev.tournament.matches[idx];
+      if (body.replay || target.status !== "pending") {
+        target.status = "pending";
+      }
+      ev.tournament.currentIndex = idx;
+      ev.tournament.status = "running";
+      await saveEvent(ev);
+      broadcastUpdate("tournament-updated", ev.id);
+      return jsonResponse({ tournament: ev.tournament });
+    }
+
+    // POST /api/events/:id/tournament/reorder (Reorder matches in queue)
+    if (method === "POST" && sub === "tournament/reorder") {
+      if (!ev.tournament) return errorResponse("No tournament active", 400);
+      let body: { matchIds?: string[] } = {};
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse("Invalid JSON body");
+      }
+      const order = Array.isArray(body.matchIds) ? body.matchIds.map(String) : [];
+      if (order.length === 0) return errorResponse("matchIds required");
+      const byId = new Map(ev.tournament.matches.map((m) => [m.id, m]));
+      const next: TournamentMatch[] = [];
+      const seen = new Set<string>();
+      for (const mid of order) {
+        const m = byId.get(mid);
+        if (m && !seen.has(mid)) {
+          next.push(m);
+          seen.add(mid);
+        }
+      }
+      for (const m of ev.tournament.matches) {
+        if (!seen.has(m.id)) next.push(m);
+      }
+      ev.tournament.matches = next;
+      advanceTournamentPointer(ev.tournament);
+      await saveEvent(ev);
+      broadcastUpdate("tournament-updated", ev.id);
+      return jsonResponse({ tournament: ev.tournament });
+    }
+
     // POST /api/events/:id/tournament/skip
     if (method === "POST" && sub === "tournament/skip") {
-      if (!ev.tournament || ev.tournament.status !== "running") {
+      if (!ev.tournament || ev.tournament.status === "finished") {
         return errorResponse("No running tournament", 400);
       }
       const cur = ev.tournament.matches[ev.tournament.currentIndex];
@@ -1660,6 +2000,17 @@ async function routeRequest(req: Request): Promise<Response> {
         cur.status = "skipped";
       }
       advanceTournamentPointer(ev.tournament);
+      await saveEvent(ev);
+      broadcastUpdate("tournament-updated", ev.id);
+      return jsonResponse({ tournament: ev.tournament });
+    }
+
+    // POST /api/events/:id/tournament/finish (Finish early and crown winner)
+    if (method === "POST" && sub === "tournament/finish") {
+      if (!ev.tournament) return errorResponse("No tournament active", 400);
+      ev.tournament.status = "finished";
+      ev.tournament.finishedAt = new Date().toISOString();
+      ev.tournament.currentIndex = ev.tournament.matches.length;
       await saveEvent(ev);
       broadcastUpdate("tournament-updated", ev.id);
       return jsonResponse({ tournament: ev.tournament });
@@ -1754,12 +2105,15 @@ async function routeRequest(req: Request): Promise<Response> {
       await saveScores(ev.id, scores);
 
       // Advance active guided tournament if this run was for a tournament match
-      if (body.tournamentMatchId && ev.tournament && ev.tournament.status === "running") {
+      if (body.tournamentMatchId && ev.tournament) {
         const match = ev.tournament.matches.find((m) => m.id === body.tournamentMatchId);
-        if (match && match.status === "pending") {
+        if (match) {
+          const wasPending = match.status === "pending";
           match.status = "completed";
           match.runId = savedRun.id;
-          advanceTournamentPointer(ev.tournament);
+          if (wasPending) {
+            advanceTournamentPointer(ev.tournament);
+          }
           await saveEvent(ev);
         }
       }

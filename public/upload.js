@@ -2,15 +2,21 @@
 (function () {
   'use strict';
 
-  const AVATAR_EMOJIS = [
-    '🦝', '🦖', '👾', '🦊', '🧙', '🤖', '🐙', '🦄',
-    '🐸', '🦉', '🐉', '🦈', '🐧', '🐝', '🦁', '🐼',
-    '👻', '👽', '🤠', '🥷', '🧑‍🚀', '🍄', '⚡', '🔥',
+  const AVATAR_CATEGORIES = [
+    { id: 'all', label: '✨ All', emojis: [] },
+    { id: 'animals', label: '🐾 Animals', emojis: ['🦝', '🦖', '🦊', '🐙', '🦄', '🐸', '🦉', '🐉', '🦈', '🐧', '🐝', '🦁', '🐼', '🐺', '🐱', '🐶'] },
+    { id: 'heroes', label: '🦸 Heroes', emojis: ['👾', '🧙', '🤖', '👻', '👽', '🤠', '🥷', '🧑‍🚀', '🧛', '🧟', '🧜', '🦸', '🦹', '🧚', '👑', '🎭'] },
+    { id: 'arcade', label: '🎮 Arcade', emojis: ['🎮', '🕹️', '🏆', '🥇', '⚽', '🏀', '🏒', '⛷️', '🛷', '⛸️', '🎯', '🎳', '🥊', '🏎️'] },
+    { id: 'festive', label: '🎄 Festive', emojis: ['🎅', '🤶', '⛄', '🎄', '🦌', '❄️', '🎁', '⭐', '🕯️', '🧣', '🔔', '🎉'] },
+    { id: 'food', label: '🍕 Food', emojis: ['🍕', '🌮', '🍔', '🍩', '🍪', '🧁', '🍉', '🥑', '🌶️', '🥨', '🍿', '🍦', '🍄', '☕'] },
+    { id: 'vibes', label: '⚡ Vibes', emojis: ['⚡', '🔥', '💥', '🌈', '💎', '🚀', '🛸', '🎸', '🪩', '🧲', '💣', '🏴‍☠️'] },
   ];
+  const AVATAR_EMOJIS = AVATAR_CATEGORIES.filter((c) => c.id !== 'all').flatMap((c) => c.emojis);
+  AVATAR_CATEGORIES[0].emojis = AVATAR_EMOJIS;
 
   const RING_COLORS = [
-    '#00f5d4', '#ff4d6d', '#ffd60a', '#9b5de5', '#00bbf9',
-    '#ff9f1c', '#2ec4b6', '#f15bb5', '#8ac926', '#ff595e',
+    '#00f5d4', '#ff4d6d', '#ffd60a', '#9b5de5', '#00bbf9', '#ff9f1c',
+    '#2ec4b6', '#f15bb5', '#8ac926', '#ff595e', '#38bdf8', '#fb7185',
   ];
 
   const POWER_TIER_LABELS = [
@@ -39,8 +45,13 @@
     selectedFile: null,
     selectedHtml: null,
     editingGameId: null,
+    editingPlayerId: null,
+    avatarCategory: 'all',
     pickedEmoji: AVATAR_EMOJIS[0],
     pickedColor: RING_COLORS[0],
+    exportGameIds: new Set(),
+    exportPlayerIds: new Set(),
+    exportIncludeScores: true,
   };
 
   let toastTimer = null;
@@ -120,6 +131,13 @@
     document.getElementById('event-counts').textContent =
       `${ev.games.length} game${ev.games.length === 1 ? '' : 's'} · ${ev.players.length} player${ev.players.length === 1 ? '' : 's'}`;
 
+    // Sync selective export sets when switching events or refreshing
+    state.exportGameIds = new Set(ev.games.map((g) => g.id));
+    state.exportPlayerIds = new Set(ev.players.map((p) => p.id));
+    if (!document.getElementById('export-drawer').classList.contains('hidden')) {
+      renderExportDrawer();
+    }
+
     const gamesList = document.getElementById('games-list');
     gamesList.innerHTML = '';
     if (ev.games.length === 0) {
@@ -131,6 +149,8 @@
         row.className = 'game-row';
         row.draggable = true;
         row.setAttribute('data-game-id', g.id);
+        const dlHref = `/api/events/${encodeURIComponent(eventId)}/games/${encodeURIComponent(g.id)}/export`;
+        const dlFile = `${slugifyName(g.title) || g.id}.html`;
         row.innerHTML = `
           <div style="display:flex;align-items:center;min-width:0">
             <span class="drag-grip" title="Drag to reorder">⋮⋮ #${idx + 1}</span>
@@ -141,6 +161,7 @@
           </div>
           <div class="game-row-actions">
             <span class="badge">${escapeHtml(g.playerMode)}</span>
+            <a href="${dlHref}" download="${escapeHtml(dlFile)}" class="btn btn-cyan btn-sm" title="Download standalone .html game (works offline)">⬇️</a>
             <button type="button" class="btn btn-secondary btn-sm btn-edit-game">✏️ Edit</button>
             <button type="button" class="btn btn-sm btn-danger-sm btn-del-game" title="Remove game">🗑️</button>
           </div>
@@ -207,7 +228,11 @@
         el.innerHTML = `
           <span class="mini-avatar" style="border-color:${escapeHtml(p.color)}">${escapeHtml(p.emoji)}</span>
           <span>${escapeHtml(p.name)}</span>
+          <button type="button" class="pill-action-btn btn-edit-player" title="Edit ${escapeHtml(p.name)}">✏️</button>
+          <button type="button" class="pill-action-btn del btn-del-player" title="Remove ${escapeHtml(p.name)}">✕</button>
         `;
+        el.querySelector('.btn-edit-player').addEventListener('click', () => enterEditPlayerMode(p));
+        el.querySelector('.btn-del-player').addEventListener('click', () => deletePlayer(p));
         playersList.appendChild(el);
       }
     }
@@ -458,21 +483,22 @@
   }
 
   // ============================================================
-  // Quick Avatar Picker & Player Registration
+  // Quick Avatar Picker & Player Registration / Editing
   // ============================================================
   function initAvatarPicker() {
-    const emojiGrid = document.getElementById('emoji-grid');
-    emojiGrid.innerHTML = '';
-    for (const em of AVATAR_EMOJIS) {
+    const catsEl = document.getElementById('emoji-cats');
+    catsEl.innerHTML = '';
+    for (const cat of AVATAR_CATEGORIES) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'emoji-btn';
-      btn.textContent = em;
+      btn.className = `emoji-cat-btn${cat.id === state.avatarCategory ? ' active' : ''}`;
+      btn.textContent = cat.label;
+      btn.setAttribute('data-cat', cat.id);
       btn.addEventListener('click', () => {
-        state.pickedEmoji = em;
-        syncAvatarUI();
+        state.avatarCategory = cat.id;
+        renderEmojiGrid();
       });
-      emojiGrid.appendChild(btn);
+      catsEl.appendChild(btn);
     }
 
     const colorGrid = document.getElementById('color-grid');
@@ -490,7 +516,30 @@
       colorGrid.appendChild(btn);
     }
 
+    renderEmojiGrid();
     randomizeAvatar();
+  }
+
+  function renderEmojiGrid() {
+    document.querySelectorAll('#emoji-cats .emoji-cat-btn').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-cat') === state.avatarCategory);
+    });
+    const cat = AVATAR_CATEGORIES.find((c) => c.id === state.avatarCategory) || AVATAR_CATEGORIES[0];
+    const emojiGrid = document.getElementById('emoji-grid');
+    emojiGrid.innerHTML = '';
+    for (const em of cat.emojis) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `emoji-btn${em === state.pickedEmoji ? ' selected' : ''}`;
+      btn.textContent = em;
+      btn.addEventListener('click', () => {
+        state.pickedEmoji = em;
+        const custom = document.getElementById('player-custom-emoji');
+        if (custom) custom.value = '';
+        syncAvatarUI();
+      });
+      emojiGrid.appendChild(btn);
+    }
   }
 
   function syncAvatarUI() {
@@ -509,7 +558,53 @@
   function randomizeAvatar() {
     state.pickedEmoji = AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)];
     state.pickedColor = RING_COLORS[Math.floor(Math.random() * RING_COLORS.length)];
+    const custom = document.getElementById('player-custom-emoji');
+    if (custom) custom.value = '';
     syncAvatarUI();
+  }
+
+  function enterEditPlayerMode(player) {
+    state.editingPlayerId = player.id;
+    state.pickedEmoji = player.emoji;
+    state.pickedColor = player.color;
+    document.getElementById('player-card').classList.add('editing-mode');
+    document.getElementById('player-card-title').textContent = `✏️ Edit Player`;
+    document.getElementById('player-card-sub').textContent = `Updating ${player.name}'s name, avatar, or ring color.`;
+    document.getElementById('btn-cancel-player-edit').classList.remove('hidden');
+    document.getElementById('player-name').value = player.name;
+    document.getElementById('player-custom-emoji').value = '';
+    document.getElementById('btn-player-submit').textContent = '💾 Save Player Changes';
+    syncAvatarUI();
+    document.getElementById('player-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function resetPlayerForm() {
+    state.editingPlayerId = null;
+    document.getElementById('player-card').classList.remove('editing-mode');
+    document.getElementById('player-card-title').textContent = '🎭 Join as a Player';
+    document.getElementById('player-card-sub').textContent =
+      "Join the couch tournament even if you aren't uploading a game!";
+    document.getElementById('btn-cancel-player-edit').classList.add('hidden');
+    document.getElementById('player-name').value = '';
+    document.getElementById('player-custom-emoji').value = '';
+    document.getElementById('btn-player-submit').textContent = '✅ Join Event Roster';
+    randomizeAvatar();
+  }
+
+  async function deletePlayer(player) {
+    if (!state.selectedEventId) return;
+    if (!confirm(`Remove "${player.name}" from this event?`)) return;
+    try {
+      await api(
+        `/api/events/${encodeURIComponent(state.selectedEventId)}/players/${encodeURIComponent(player.id)}`,
+        { method: 'DELETE' }
+      );
+      if (state.editingPlayerId === player.id) resetPlayerForm();
+      showToast(`🗑️ Removed ${player.emoji} ${player.name}.`);
+      await loadEventDetails(state.selectedEventId);
+    } catch (err) {
+      showToast(`Remove failed: ${err.message}`);
+    }
   }
 
   async function handlePlayerSubmit(e) {
@@ -522,18 +617,35 @@
       return;
     }
     try {
-      const res = await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/players`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          emoji: state.pickedEmoji,
-          color: state.pickedColor,
-        }),
-      });
-      showToast(`${res.player.emoji} ${res.player.name} joined the event!`);
-      nameInput.value = '';
-      randomizeAvatar();
+      if (state.editingPlayerId) {
+        const res = await api(
+          `/api/events/${encodeURIComponent(state.selectedEventId)}/players/${encodeURIComponent(state.editingPlayerId)}`,
+          {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name,
+              emoji: state.pickedEmoji,
+              color: state.pickedColor,
+            }),
+          }
+        );
+        showToast(`💾 Updated ${res.player.emoji} ${res.player.name}!`);
+        resetPlayerForm();
+      } else {
+        const res = await api(`/api/events/${encodeURIComponent(state.selectedEventId)}/players`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            emoji: state.pickedEmoji,
+            color: state.pickedColor,
+          }),
+        });
+        showToast(`${res.player.emoji} ${res.player.name} joined the event!`);
+        nameInput.value = '';
+        randomizeAvatar();
+      }
       await loadEventDetails(state.selectedEventId);
     } catch (err) {
       showToast(`Error: ${err.message}`);
@@ -656,6 +768,128 @@
   }
 
   // ============================================================
+  // Selective Offline Tournament Export Drawer
+  // ============================================================
+  function renderExportDrawer() {
+    const ev = state.selectedEvent;
+    if (!ev) return;
+
+    const gWrap = document.getElementById('exp-games-chips');
+    gWrap.innerHTML = '';
+    if (ev.games.length === 0) {
+      gWrap.innerHTML = '<span class="muted" style="font-size:12px">No games uploaded yet.</span>';
+    } else {
+      for (const g of ev.games) {
+        const active = state.exportGameIds.has(g.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `export-chip${active ? ' selected' : ''}`;
+        btn.textContent = `${active ? '✓ ' : ''}${g.title}`;
+        btn.addEventListener('click', () => {
+          if (state.exportGameIds.has(g.id)) state.exportGameIds.delete(g.id);
+          else state.exportGameIds.add(g.id);
+          renderExportDrawer();
+        });
+        gWrap.appendChild(btn);
+      }
+    }
+
+    const pWrap = document.getElementById('exp-players-chips');
+    pWrap.innerHTML = '';
+    if (ev.players.length === 0) {
+      pWrap.innerHTML = '<span class="muted" style="font-size:12px">No players registered.</span>';
+    } else {
+      for (const p of ev.players) {
+        const active = state.exportPlayerIds.has(p.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `export-chip${active ? ' selected' : ''}`;
+        btn.textContent = `${active ? '✓ ' : ''}${p.emoji} ${p.name}`;
+        btn.addEventListener('click', () => {
+          if (state.exportPlayerIds.has(p.id)) state.exportPlayerIds.delete(p.id);
+          else state.exportPlayerIds.add(p.id);
+          renderExportDrawer();
+        });
+        pWrap.appendChild(btn);
+      }
+    }
+
+    const gCount = state.exportGameIds.size;
+    const pCount = state.exportPlayerIds.size;
+    const dl = document.getElementById('btn-exp-download');
+    const summary = document.getElementById('export-drawer-summary');
+
+    if (gCount === 0) {
+      summary.textContent = 'Select at least 1 game to export.';
+      dl.setAttribute('aria-disabled', 'true');
+      dl.style.pointerEvents = 'none';
+      dl.style.opacity = '0.45';
+      dl.href = '#';
+    } else {
+      summary.textContent = `Bundling ${gCount}/${ev.games.length} games · ${pCount}/${ev.players.length} players · ${state.exportIncludeScores ? 'with scores' : 'clean scoreboard'}.`;
+      dl.removeAttribute('aria-disabled');
+      dl.style.pointerEvents = '';
+      dl.style.opacity = '';
+
+      const params = new URLSearchParams();
+      if (gCount !== ev.games.length) {
+        params.set('games', Array.from(state.exportGameIds).join(','));
+      }
+      if (pCount === 0) {
+        params.set('players', '__none__');
+      } else if (pCount !== ev.players.length) {
+        params.set('players', Array.from(state.exportPlayerIds).join(','));
+      }
+      if (!state.exportIncludeScores) {
+        params.set('scores', '0');
+      }
+      const qs = params.toString();
+      dl.href = `/api/events/${encodeURIComponent(ev.id)}/export${qs ? `?${qs}` : ''}`;
+      dl.setAttribute('download', `${slugifyName(ev.name) || ev.id}-slopathlon.html`);
+    }
+  }
+
+  function initExportDrawer() {
+    const drawer = document.getElementById('export-drawer');
+    document.getElementById('btn-export-event').addEventListener('click', () => {
+      const opening = drawer.classList.contains('hidden');
+      drawer.classList.toggle('hidden');
+      if (opening && state.selectedEvent) {
+        state.exportGameIds = new Set(state.selectedEvent.games.map((g) => g.id));
+        state.exportPlayerIds = new Set(state.selectedEvent.players.map((p) => p.id));
+        state.exportIncludeScores = true;
+        document.getElementById('exp-include-scores').checked = true;
+        renderExportDrawer();
+      }
+    });
+    document.getElementById('btn-export-close').addEventListener('click', () => {
+      drawer.classList.add('hidden');
+    });
+    document.getElementById('btn-exp-games-all').addEventListener('click', () => {
+      if (!state.selectedEvent) return;
+      state.exportGameIds = new Set(state.selectedEvent.games.map((g) => g.id));
+      renderExportDrawer();
+    });
+    document.getElementById('btn-exp-games-none').addEventListener('click', () => {
+      state.exportGameIds = new Set();
+      renderExportDrawer();
+    });
+    document.getElementById('btn-exp-players-all').addEventListener('click', () => {
+      if (!state.selectedEvent) return;
+      state.exportPlayerIds = new Set(state.selectedEvent.players.map((p) => p.id));
+      renderExportDrawer();
+    });
+    document.getElementById('btn-exp-players-none').addEventListener('click', () => {
+      state.exportPlayerIds = new Set();
+      renderExportDrawer();
+    });
+    document.getElementById('exp-include-scores').addEventListener('change', (e) => {
+      state.exportIncludeScores = Boolean(e.target.checked);
+      renderExportDrawer();
+    });
+  }
+
+  // ============================================================
   // Boot & Live Updates
   // ============================================================
   document.getElementById('event-select').addEventListener('change', (e) => {
@@ -665,8 +899,17 @@
   document.getElementById('upload-form').addEventListener('submit', handleUploadSubmit);
   document.getElementById('btn-cancel-edit').addEventListener('click', resetUploadForm);
   document.getElementById('player-form').addEventListener('submit', handlePlayerSubmit);
+  document.getElementById('btn-cancel-player-edit').addEventListener('click', resetPlayerForm);
   document.getElementById('btn-randomize').addEventListener('click', randomizeAvatar);
+  document.getElementById('player-custom-emoji').addEventListener('input', (e) => {
+    const val = e.target.value.trim();
+    if (val) {
+      state.pickedEmoji = val.slice(0, 8);
+      syncAvatarUI();
+    }
+  });
 
+  initExportDrawer();
   initKitCustomizer();
   initPromptHelper();
   initDropZone();

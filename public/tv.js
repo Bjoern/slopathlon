@@ -1,16 +1,55 @@
-// SLOPATHLON — TV Launcher, Controller Nav, Game Runner, Judge Override & Victory Podium
+// SLOPATHLON — TV Launcher, Olympics Guided Stage, Controller Nav, Game Runner & Victory Podium
 (function () {
   'use strict';
 
-  const AVATAR_EMOJIS = [
-    '🦝', '🦖', '👾', '🦊', '🧙', '🤖', '🐙', '🦄',
-    '🐸', '🦉', '🐉', '🦈', '🐧', '🐝', '🦁', '🐼',
-    '👻', '👽', '🤠', '🥷', '🧑‍🚀', '🍄', '⚡', '🔥',
+  const STANDALONE = window.__SLOP_STANDALONE__ || null;
+
+  const AVATAR_CATEGORIES = [
+    {
+      id: 'all',
+      label: '✨ All',
+      emojis: [],
+    },
+    {
+      id: 'animals',
+      label: '🐾 Animals',
+      emojis: ['🦝', '🦖', '🦊', '🐙', '🦄', '🐸', '🦉', '🐉', '🦈', '🐧', '🐝', '🦁', '🐼', '🐺', '🐱', '🐶'],
+    },
+    {
+      id: 'heroes',
+      label: '🦸 Heroes',
+      emojis: ['👾', '🧙', '🤖', '👻', '👽', '🤠', '🥷', '🧑‍🚀', '🧛', '🧟', '🧜', '🦸', '🦹', '🧚', '👑', '🎭'],
+    },
+    {
+      id: 'arcade',
+      label: '🎮 Arcade',
+      emojis: ['🎮', '🕹️', '🏆', '🥇', '⚽', '🏀', '🏒', '⛷️', '🛷', '⛸️', '🎯', '🎳', '🥊', '🏎️'],
+    },
+    {
+      id: 'festive',
+      label: '🎄 Festive',
+      emojis: ['🎅', '🤶', '⛄', '🎄', '🦌', '❄️', '🎁', '⭐', '🕯️', '🧣', '🔔', '🎉'],
+    },
+    {
+      id: 'food',
+      label: '🍕 Food',
+      emojis: ['🍕', '🌮', '🍔', '🍩', '🍪', '🧁', '🍉', '🥑', '🌶️', '🥨', '🍿', '🍦', '🍄', '☕'],
+    },
+    {
+      id: 'vibes',
+      label: '⚡ Vibes',
+      emojis: ['⚡', '🔥', '💥', '🌈', '💎', '🚀', '🛸', '🎸', '🪩', '🧲', '💣', '🏴‍☠️'],
+    },
   ];
 
+  const ALL_AVATAR_EMOJIS = AVATAR_CATEGORIES
+    .filter((c) => c.id !== 'all')
+    .flatMap((c) => c.emojis);
+  AVATAR_CATEGORIES[0].emojis = ALL_AVATAR_EMOJIS;
+
   const RING_COLORS = [
-    '#00f5d4', '#ff4d6d', '#ffd60a', '#9b5de5', '#00bbf9',
-    '#ff9f1c', '#2ec4b6', '#f15bb5', '#8ac926', '#ff595e',
+    '#00f5d4', '#ff4d6d', '#ffd60a', '#9b5de5', '#00bbf9', '#ff9f1c',
+    '#2ec4b6', '#f15bb5', '#8ac926', '#ff595e', '#38bdf8', '#fb7185',
   ];
 
   // ============================================================
@@ -21,12 +60,16 @@
     events: [],
     activeEventId: null,
     viewingEventId: null,
-    eventPayload: null, // { event, leaderboard, perGame, bonusAwards, ... }
+    eventPayload: null,
 
-    // Add Player picker
-    pickedEmoji: AVATAR_EMOJIS[0],
+    // Add / Edit Player picker
+    pickedEmoji: ALL_AVATAR_EMOJIS[0],
     pickedColor: RING_COLORS[0],
+    avatarCategory: 'all',
+    editingPlayer: null,
+    deleteArmedPlayerId: null,
     returnToLaunchAfterPlayer: false,
+    returnToManageAfterPlayer: false,
 
     // Launch Modal
     selectedGame: null,
@@ -39,11 +82,40 @@
     editingGame: null,
     editMode: '1-2P',
 
-    // Guided Tournament Modal
+    // Guided Olympics Setup Modal
     tourneyShuffle: false,
+    tourneyGameIds: new Set(),
+    tourneyPlayerIds: new Set(),
+
+    // Selective Export Modal
+    exportEvent: null,
+    exportGameIds: new Set(),
+    exportPlayerIds: new Set(),
+    exportIncludeScores: true,
+
+    // Fullscreen Guided Olympics Stage
+    olympics: {
+      active: false,
+      matchId: null,
+      playerCount: 1,
+      ready: [false, false],
+      launching: false,
+      launchTimer: null,
+      prevPadA: [false, false],
+      prevPadB: [false, false],
+    },
+
+    // Host Meta Menu
+    hostMenuOrigin: null, // 'ready' | 'result' | 'abort' | 'banner'
+    hostCancelArmed: false,
+
+    // Result auto-advance timer (Olympics mode)
+    resultAutoTimer: null,
+    resultAutoRemainingMs: 0,
+    resultAutoTotalMs: 6000,
 
     // Active Game Runner
-    running: null, // { game, mode, players, lastRunId, lastResult, tournamentMatchId }
+    running: null, // { game, eventId, mode, players, lastRunId, lastResult, tournamentMatchId }
     hudTimer: null,
 
     // Victory confetti animation
@@ -95,25 +167,37 @@
       playTone(660, 0.07, 'triangle', 0.07, 0);
       playTone(990, 0.11, 'triangle', 0.07, 0.07);
     },
+    readyP1: () => {
+      playTone(440, 0.07, 'square', 0.07, 0);
+      playTone(659.25, 0.11, 'square', 0.07, 0.06);
+    },
+    readyP2: () => {
+      playTone(523.25, 0.07, 'square', 0.07, 0);
+      playTone(783.99, 0.11, 'square', 0.07, 0.06);
+    },
+    launchGo: () => {
+      playTone(523.25, 0.08, 'square', 0.08, 0);
+      playTone(659.25, 0.08, 'square', 0.08, 0.09);
+      playTone(1046.5, 0.22, 'square', 0.09, 0.18);
+    },
     fanfare: () => {
-      // Classic 8-bit victory fanfare (C major triumphant arpeggio + finale)
       const lead = [
-        [523.25, 0.12, 0.00], // C5
-        [659.25, 0.12, 0.13], // E5
-        [783.99, 0.12, 0.26], // G5
-        [1046.5, 0.28, 0.39], // C6
-        [783.99, 0.12, 0.70], // G5
-        [1046.5, 0.55, 0.84], // C6!
+        [523.25, 0.12, 0.00],
+        [659.25, 0.12, 0.13],
+        [783.99, 0.12, 0.26],
+        [1046.5, 0.28, 0.39],
+        [783.99, 0.12, 0.70],
+        [1046.5, 0.55, 0.84],
       ];
       const bass = [
-        [130.81, 0.36, 0.00], // C3
-        [196.00, 0.30, 0.39], // G3
-        [196.00, 0.12, 0.70], // G3
-        [261.63, 0.55, 0.84], // C4
+        [130.81, 0.36, 0.00],
+        [196.00, 0.30, 0.39],
+        [196.00, 0.12, 0.70],
+        [261.63, 0.55, 0.84],
       ];
       const harmony = [
-        [329.63, 0.28, 0.39], // E4
-        [659.25, 0.55, 0.84], // E5
+        [329.63, 0.28, 0.39],
+        [659.25, 0.55, 0.84],
       ];
       for (const [f, d, s] of lead) playTone(f, d, 'square', 0.09, s);
       for (const [f, d, s] of bass) playTone(f, d, 'triangle', 0.11, s);
@@ -140,13 +224,17 @@
 
   function getActiveContainer() {
     const layers = [
+      'modal-host-menu',
+      'modal-export',
       'overlay-override',
       'overlay-result',
       'overlay-abort',
       'victory-screen',
+      'olympics-stage',
       'modal-edit-game',
       'modal-tournament',
       'modal-player',
+      'modal-manage-players',
       'modal-launch',
       'modal-events',
       'app',
@@ -163,10 +251,17 @@
   function isGameActivelyPlaying() {
     const runner = document.getElementById('game-runner');
     if (runner.classList.contains('hidden')) return false;
-    const overlays = ['overlay-abort', 'overlay-result', 'overlay-override'];
-    return overlays.every((id) =>
+    const blockers = ['overlay-abort', 'overlay-result', 'overlay-override', 'modal-host-menu'];
+    return blockers.every((id) =>
       document.getElementById(id).classList.contains('hidden')
     );
+  }
+
+  function isOlympicsReadyActive() {
+    const stage = document.getElementById('olympics-stage');
+    if (!stage || stage.classList.contains('hidden')) return false;
+    const blockers = ['game-runner', 'modal-host-menu', 'victory-screen'];
+    return blockers.every((id) => document.getElementById(id).classList.contains('hidden'));
   }
 
   function getNavigables(container) {
@@ -197,6 +292,10 @@
 
   function ensureFocus(preferEl) {
     const container = getActiveContainer();
+    if (container && container.id === 'olympics-stage') {
+      currentFocus = null;
+      return;
+    }
     const items = getNavigables(container);
     if (items.length === 0) {
       currentFocus = null;
@@ -215,6 +314,7 @@
 
   function moveFocus(dir) {
     const container = getActiveContainer();
+    if (container && container.id === 'olympics-stage') return;
     const items = getNavigables(container);
     if (items.length === 0) return;
 
@@ -258,7 +358,6 @@
         secondary = Math.abs(dx);
       }
 
-      // Strongly prefer elements aligned on the movement axis
       const score = primary + secondary * 2.4;
       if (score < bestScore) {
         bestScore = score;
@@ -266,13 +365,12 @@
       }
     }
 
-    if (best) {
-      setFocus(best);
-    }
+    if (best) setFocus(best);
   }
 
   function activateFocus() {
     const container = getActiveContainer();
+    if (container && container.id === 'olympics-stage') return;
     const items = getNavigables(container);
     if (!currentFocus || !items.includes(currentFocus)) {
       ensureFocus();
@@ -286,13 +384,27 @@
     currentFocus.click();
   }
 
-  function handleBack() {
+  function handleBack(fromEscapeKey = false) {
     sfx.back();
+    if (!document.getElementById('modal-host-menu').classList.contains('hidden')) {
+      closeHostMenu();
+      return;
+    }
+    if (!document.getElementById('modal-export').classList.contains('hidden')) {
+      closeExportModal();
+      return;
+    }
     if (!document.getElementById('overlay-override').classList.contains('hidden')) {
       closeOverrideOverlay();
       return;
     }
     if (!document.getElementById('overlay-result').classList.contains('hidden')) {
+      if (state.running && state.running.tournamentMatchId) {
+        if (fromEscapeKey) {
+          openHostMenu('result');
+        }
+        return;
+      }
       exitGameRunner();
       return;
     }
@@ -302,6 +414,12 @@
     }
     if (!document.getElementById('victory-screen').classList.contains('hidden')) {
       closeVictoryScreen();
+      return;
+    }
+    if (isOlympicsReadyActive()) {
+      if (fromEscapeKey) {
+        openHostMenu('ready');
+      }
       return;
     }
     if (!document.getElementById('modal-edit-game').classList.contains('hidden')) {
@@ -314,6 +432,10 @@
     }
     if (!document.getElementById('modal-player').classList.contains('hidden')) {
       closePlayerModal();
+      return;
+    }
+    if (!document.getElementById('modal-manage-players').classList.contains('hidden')) {
+      closeManagePlayersModal();
       return;
     }
     if (!document.getElementById('modal-launch').classList.contains('hidden')) {
@@ -337,6 +459,44 @@
       return;
     }
 
+    // Dedicated keyboard handling for the Fullscreen Olympics Ready Check
+    if (isOlympicsReadyActive()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        openHostMenu('ready');
+        return;
+      }
+      if (state.olympics.launching) return;
+      const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
+      const p1A = kb?.p1?.a || 'Space';
+      const p2A = kb?.p2?.a || 'Enter';
+
+      if (e.code === 'Space' || e.code === p1A) {
+        e.preventDefault();
+        setOlympicsReady(0, true);
+        return;
+      }
+      if (e.code === 'Enter' || e.code === p2A) {
+        e.preventDefault();
+        if (state.olympics.playerCount === 1) {
+          setOlympicsReady(0, true);
+        } else {
+          setOlympicsReady(1, true);
+        }
+        return;
+      }
+      if (e.code === 'Backspace') {
+        e.preventDefault();
+        if (state.olympics.playerCount === 2 && state.olympics.ready[1]) {
+          setOlympicsReady(1, false);
+        } else if (state.olympics.ready[0]) {
+          setOlympicsReady(0, false);
+        }
+        return;
+      }
+      return;
+    }
+
     const active = document.activeElement;
     const isSelect = active && active.tagName === 'SELECT';
     const isTyping =
@@ -346,13 +506,11 @@
     if (e.code === 'Escape') {
       e.preventDefault();
       if (isTyping || isSelect) active.blur();
-      handleBack();
+      handleBack(true);
       return;
     }
 
-    if (isSelect) {
-      return;
-    }
+    if (isSelect) return;
 
     if (isTyping) {
       if (e.code === 'Enter') {
@@ -428,21 +586,89 @@
         statusEl.classList.remove('connected');
       }
 
-      // Check Select+Start while game is playing
-      if (isGameActivelyPlaying()) {
-        const combo = connected.some((p) => btnDown(p, 8) && btnDown(p, 9));
+      // Check Select+Start combo (in-game, on Olympics Ready screen, or on Olympics Results)
+      const combo = connected.some((p) => btnDown(p, 8) && btnDown(p, 9));
+      const inOlympicsResult =
+        !document.getElementById('overlay-result').classList.contains('hidden') &&
+        document.getElementById('modal-host-menu').classList.contains('hidden') &&
+        Boolean(state.running && state.running.tournamentMatchId);
+
+      if (isGameActivelyPlaying() || isOlympicsReadyActive() || inOlympicsResult) {
         if (combo) {
           padNav.abortHold++;
           if (padNav.abortHold >= 12 && !padNav.abortTriggered) {
             padNav.abortTriggered = true;
-            openAbortOverlay();
+            if (isGameActivelyPlaying()) {
+              openAbortOverlay();
+            } else if (isOlympicsReadyActive()) {
+              openHostMenu('ready');
+            } else if (inOlympicsResult) {
+              openHostMenu('result');
+            }
           }
         } else {
           padNav.abortHold = 0;
           padNav.abortTriggered = false;
         }
+      } else {
+        padNav.abortHold = 0;
+        padNav.abortTriggered = false;
+      }
+
+      if (isGameActivelyPlaying()) {
+        // Forward gamepad snapshots to embedded games (needed for file:// srcdoc standalone exports
+        // where browser permissions policy blocks direct navigator.getGamepads() inside srcdoc)
+        if (connected.length > 0) {
+          const frame = document.getElementById('game-frame');
+          if (frame && frame.contentWindow) {
+            const snap = connected.slice(0, 2).map((p) => ({
+              connected: true,
+              axes: p.axes ? Array.from(p.axes).slice(0, 4) : [0, 0],
+              buttons: p.buttons
+                ? Array.from(p.buttons).slice(0, 16).map((b) =>
+                    typeof b === 'object' ? Boolean(b.pressed || b.value > 0.5) : Boolean(b)
+                  )
+                : [],
+            }));
+            try {
+              frame.contentWindow.postMessage({ type: 'SLOP_GAMEPAD_STATE', pads: snap }, '*');
+            } catch {}
+          }
+        }
+      } else if (isOlympicsReadyActive() && !document.getElementById('slop-keyconfig-overlay')) {
+        // Dedicated per-controller Ready Check handling!
+        if (!state.olympics.launching && connected.length > 0) {
+          const p0A = btnDown(connected[0], 0);
+          const p0B = btnDown(connected[0], 1);
+          const p1A = connected[1] ? btnDown(connected[1], 0) : false;
+          const p1B = connected[1] ? btnDown(connected[1], 1) : false;
+
+          if (connected.length >= 2) {
+            if (p0A && !state.olympics.prevPadA[0]) setOlympicsReady(0, true);
+            if (p0B && !state.olympics.prevPadB[0]) setOlympicsReady(0, false);
+            if (state.olympics.playerCount === 2) {
+              if (p1A && !state.olympics.prevPadA[1]) setOlympicsReady(1, true);
+              if (p1B && !state.olympics.prevPadB[1]) setOlympicsReady(1, false);
+            }
+          } else {
+            // Single controller connected: pressing A confirms P1, then P2 if 2P match
+            if (p0A && !state.olympics.prevPadA[0]) {
+              if (!state.olympics.ready[0]) setOlympicsReady(0, true);
+              else if (state.olympics.playerCount === 2 && !state.olympics.ready[1]) setOlympicsReady(1, true);
+            }
+            if (p0B && !state.olympics.prevPadB[0]) {
+              if (state.olympics.playerCount === 2 && state.olympics.ready[1]) setOlympicsReady(1, false);
+              else if (state.olympics.ready[0]) setOlympicsReady(0, false);
+            }
+          }
+
+          state.olympics.prevPadA = [p0A, p1A];
+          state.olympics.prevPadB = [p0B, p1B];
+        } else {
+          state.olympics.prevPadA = [false, false];
+          state.olympics.prevPadB = [false, false];
+        }
       } else if (connected.length > 0 && !document.getElementById('slop-keyconfig-overlay')) {
-        // Combine inputs from any connected controller for TV menu navigation
         let dir = null;
         let a = false;
         let b = false;
@@ -473,7 +699,7 @@
         }
 
         if (a && !padNav.prevA) activateFocus();
-        if (b && !padNav.prevB) handleBack();
+        if (b && !padNav.prevB) handleBack(false);
         padNav.prevA = a;
         padNav.prevB = b;
       }
@@ -482,13 +708,164 @@
   }
 
   // ============================================================
-  // API Helpers
+  // API Helpers (Live Server or Standalone Offline Adapter)
   // ============================================================
   async function api(path, opts) {
+    if (STANDALONE) {
+      return await STANDALONE.api(path, opts);
+    }
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
+  }
+
+  function downloadSingleGame(game) {
+    if (!game || !state.viewingEventId) return;
+    if (STANDALONE) {
+      const ok = STANDALONE.downloadSingleGame(game);
+      if (ok) showToast(`⬇️ Downloaded standalone "${game.title}.html"!`);
+      else showToast('Game source not found in bundle.');
+      return;
+    }
+    const url = `/api/events/${encodeURIComponent(state.viewingEventId)}/games/${encodeURIComponent(game.id)}/export`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${game.id}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast(`⬇️ Downloading standalone "${game.title}"...`);
+  }
+
+  async function openExportModal(eventId) {
+    if (STANDALONE) {
+      showToast('Already running in Standalone Offline Edition!');
+      return;
+    }
+    let ev = null;
+    if (state.eventPayload?.event?.id === eventId) {
+      ev = state.eventPayload.event;
+    } else {
+      try {
+        const res = await api(`/api/events/${encodeURIComponent(eventId)}`);
+        ev = res.event;
+      } catch (err) {
+        showToast(`Could not load event: ${err.message}`);
+        return;
+      }
+    }
+    if (!ev) return;
+
+    state.exportEvent = ev;
+    state.exportGameIds = new Set(ev.games.map((g) => g.id));
+    state.exportPlayerIds = new Set(ev.players.map((p) => p.id));
+    state.exportIncludeScores = true;
+    document.getElementById('export-modal-title').textContent = `📦 EXPORT: ${ev.name.toUpperCase()}`;
+    renderExportModal();
+    document.getElementById('modal-export').classList.remove('hidden');
+    ensureFocus(document.getElementById('btn-export-download'));
+  }
+
+  function closeExportModal() {
+    document.getElementById('modal-export').classList.add('hidden');
+    state.exportEvent = null;
+    ensureFocus();
+  }
+
+  function renderExportModal() {
+    const ev = state.exportEvent;
+    if (!ev) return;
+
+    const gPicker = document.getElementById('export-games-picker');
+    gPicker.innerHTML = '';
+    if (ev.games.length === 0) {
+      gPicker.innerHTML = '<span style="color:var(--muted);font-size:14px;">No games in this event.</span>';
+    } else {
+      for (const g of ev.games) {
+        const active = state.exportGameIds.has(g.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tourney-chip${active ? ' selected' : ''}`;
+        btn.setAttribute('data-nav', '');
+        btn.textContent = `${active ? '✓ ' : ''}${g.title} (${g.playerMode})`;
+        btn.addEventListener('click', () => {
+          if (state.exportGameIds.has(g.id)) state.exportGameIds.delete(g.id);
+          else state.exportGameIds.add(g.id);
+          renderExportModal();
+        });
+        gPicker.appendChild(btn);
+      }
+    }
+
+    const pPicker = document.getElementById('export-players-picker');
+    pPicker.innerHTML = '';
+    if (ev.players.length === 0) {
+      pPicker.innerHTML = '<span style="color:var(--muted);font-size:14px;">No players in this event.</span>';
+    } else {
+      for (const p of ev.players) {
+        const active = state.exportPlayerIds.has(p.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tourney-chip${active ? ' selected' : ''}`;
+        btn.setAttribute('data-nav', '');
+        btn.textContent = `${active ? '✓ ' : ''}${p.emoji} ${p.name}`;
+        btn.addEventListener('click', () => {
+          if (state.exportPlayerIds.has(p.id)) state.exportPlayerIds.delete(p.id);
+          else state.exportPlayerIds.add(p.id);
+          renderExportModal();
+        });
+        pPicker.appendChild(btn);
+      }
+    }
+
+    const scoreBtn = document.getElementById('btn-export-toggle-scores');
+    scoreBtn.textContent = state.exportIncludeScores
+      ? '✅ Scores: Included'
+      : '⬜ Scores: Clean Start';
+
+    const gCount = state.exportGameIds.size;
+    const pCount = state.exportPlayerIds.size;
+    const dlBtn = document.getElementById('btn-export-download');
+    dlBtn.disabled = gCount === 0;
+
+    document.getElementById('export-summary').textContent =
+      gCount === 0
+        ? 'Select at least 1 game to include in the offline HTML file.'
+        : `Exporting ${gCount} of ${ev.games.length} game${ev.games.length === 1 ? '' : 's'} · ${pCount} of ${ev.players.length} player${ev.players.length === 1 ? '' : 's'} · ${state.exportIncludeScores ? 'with party scores' : 'with a clean scoreboard'}. Opens offline in any browser — no server required!`;
+  }
+
+  function triggerSelectedEventExport() {
+    const ev = state.exportEvent;
+    if (!ev || state.exportGameIds.size === 0) return;
+
+    const params = new URLSearchParams();
+    if (state.exportGameIds.size !== ev.games.length) {
+      params.set('games', Array.from(state.exportGameIds).join(','));
+    }
+    if (state.exportPlayerIds.size === 0) {
+      params.set('players', '__none__');
+    } else if (state.exportPlayerIds.size !== ev.players.length) {
+      params.set('players', Array.from(state.exportPlayerIds).join(','));
+    }
+    if (!state.exportIncludeScores) {
+      params.set('scores', '0');
+    }
+
+    const qs = params.toString();
+    const url = `/api/events/${encodeURIComponent(ev.id)}/export${qs ? `?${qs}` : ''}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${ev.id}-slopathlon.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast(`📦 Downloading offline "${ev.name}" (${state.exportGameIds.size} games, ${state.exportPlayerIds.size} players)...`);
+    closeExportModal();
+  }
+
+  function exportEventPage(eventId) {
+    openExportModal(eventId);
   }
 
   async function refreshAll(preferredEventId) {
@@ -522,6 +899,15 @@
     if (!document.getElementById('modal-events').classList.contains('hidden')) {
       renderEventsModal();
     }
+    if (!document.getElementById('modal-manage-players').classList.contains('hidden')) {
+      renderManagePlayersModal();
+    }
+    if (!document.getElementById('modal-host-menu').classList.contains('hidden')) {
+      renderHostMenu();
+    }
+    if (!document.getElementById('olympics-stage').classList.contains('hidden') && !state.olympics.launching) {
+      renderOlympicsStage();
+    }
     if (!document.getElementById('modal-launch').classList.contains('hidden') && state.selectedGame) {
       const updated = state.eventPayload?.event?.games?.find((g) => g.id === state.selectedGame.id);
       if (updated) {
@@ -546,6 +932,17 @@
 
   let lastQrUrl = '';
   function renderQr() {
+    if (STANDALONE) {
+      document.getElementById('btn-add-games').classList.add('hidden');
+      const badge = document.getElementById('standalone-badge');
+      badge.classList.remove('hidden');
+      if (STANDALONE.exportedAt) {
+        const dt = new Date(STANDALONE.exportedAt);
+        const label = isNaN(dt.getTime()) ? 'Zero-server standalone archive' : `Exported ${dt.toLocaleDateString()}`;
+        document.getElementById('standalone-badge-sub').textContent = label;
+      }
+      return;
+    }
     const url = getUploadUrl();
     document.getElementById('upload-url').textContent = url;
     if (url !== lastQrUrl && window.SlopQR) {
@@ -554,7 +951,7 @@
       try {
         window.SlopQR.renderToCanvas(canvas, url, { fg: '#080a12', bg: '#ffffff', quiet: 2 });
       } catch {
-        // fallback if URL unexpectedly huge
+        // ignore
       }
     }
   }
@@ -587,7 +984,9 @@
     if (ev.games.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.innerHTML = `No games uploaded yet!<br/><br/>Visit <strong>${escapeHtml(getUploadUrl())}</strong> on a laptop to upload a game.`;
+      empty.innerHTML = STANDALONE
+        ? 'No games were bundled in this archive.'
+        : `No games uploaded yet!<br/><br/>Visit <strong>${escapeHtml(getUploadUrl())}</strong> on a laptop to upload a game.`;
       grid.appendChild(empty);
     } else {
       let draggedGameId = null;
@@ -632,9 +1031,7 @@
           if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
           card.classList.add('drag-over');
         });
-        card.addEventListener('dragleave', () => {
-          card.classList.remove('drag-over');
-        });
+        card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
         card.addEventListener('drop', async (e) => {
           e.preventDefault();
           card.classList.remove('drag-over');
@@ -689,18 +1086,27 @@
       }
     }
 
-    // Roster
+    // Roster (clickable pills to edit/remove players directly!)
     const rosterEl = document.getElementById('roster-grid');
     document.getElementById('players-count').textContent = `${ev.players.length} Player${ev.players.length === 1 ? '' : 's'}`;
     rosterEl.innerHTML = '';
-    for (const p of ev.players) {
-      const pill = document.createElement('div');
-      pill.className = 'roster-pill';
-      pill.innerHTML = `
-        <span class="avatar-circle" style="border-color:${escapeAttr(p.color)}">${escapeHtml(p.emoji)}</span>
-        <span>${escapeHtml(p.name)}</span>
-      `;
-      rosterEl.appendChild(pill);
+    if (ev.players.length === 0) {
+      rosterEl.innerHTML = `<div style="color:var(--muted);font-size:15px;padding:6px;">No players yet — click Add Player!</div>`;
+    } else {
+      for (const p of ev.players) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'roster-pill roster-pill-btn';
+        pill.setAttribute('data-nav', '');
+        pill.title = `Click to edit or remove ${p.name}`;
+        pill.innerHTML = `
+          <span class="avatar-circle" style="border-color:${escapeAttr(p.color)}">${escapeHtml(p.emoji)}</span>
+          <span>${escapeHtml(p.name)}</span>
+          <span class="roster-edit-hint" aria-hidden="true">✏️</span>
+        `;
+        pill.addEventListener('click', () => openPlayerModal(false, p));
+        rosterEl.appendChild(pill);
+      }
     }
 
     if (!currentFocus || !document.body.contains(currentFocus)) {
@@ -712,7 +1118,7 @@
   }
 
   // ============================================================
-  // Guided Tournament Mode ("Start Event" -> Up Next -> Crown)
+  // Guided Olympics Mode (Setup -> Fullscreen Ready Check -> Auto Advance -> Host Menu)
   // ============================================================
   function getPlayerById(ev, id) {
     return (ev?.players || []).find((p) => p.id === id) || null;
@@ -744,37 +1150,41 @@
 
     if (!t || !Array.isArray(t.matches) || t.matches.length === 0) {
       banner.classList.add('hidden');
-      startBtn.innerHTML = '<span class="btn-ico">🏁</span> Start Event';
+      startBtn.innerHTML = '<span class="btn-ico">🏁</span> Start Tournament';
       return;
     }
 
     banner.classList.remove('hidden');
     const playBtn = document.getElementById('btn-tb-play');
-    const skipBtn = document.getElementById('btn-tb-skip');
-    const stopBtn = document.getElementById('btn-tb-stop');
+    const hostBtn = document.getElementById('btn-tb-host');
 
     if (t.status === 'finished') {
       startBtn.innerHTML = '<span class="btn-ico">🏆</span> Crown Winner';
       document.getElementById('tb-eyebrow').textContent = `🎉 TOURNAMENT COMPLETE · ${t.matches.length} MATCHES PLAYED`;
       document.getElementById('tb-game-title').textContent = 'Ready to Crown the Champion!';
-      document.getElementById('tb-players').innerHTML = '<span style="color:var(--gold)">All uploaded games have been played!</span>';
+      document.getElementById('tb-players').innerHTML = '<span style="color:var(--gold)">All scheduled matches are complete!</span>';
       document.getElementById('tb-queue').textContent = '';
       playBtn.textContent = '🏆 CROWN WINNER!';
-      skipBtn.classList.add('hidden');
-      stopBtn.textContent = '✕ Dismiss';
+      hostBtn.textContent = '⚙️ Host Menu';
       return;
     }
 
-    const match = t.matches[t.currentIndex];
+    const match = t.matches[t.currentIndex] || t.matches.find((m) => m.status === 'pending');
     if (!match) {
       banner.classList.add('hidden');
       return;
     }
 
-    startBtn.innerHTML = '<span class="btn-ico">▶</span> Next Match';
     const doneCount = t.matches.filter((m) => m.status !== 'pending').length;
-    document.getElementById('tb-eyebrow').textContent =
-      `🏁 TOURNAMENT IN PROGRESS · MATCH ${doneCount + 1} OF ${t.matches.length}`;
+    const isPaused = t.status === 'paused';
+
+    startBtn.innerHTML = isPaused
+      ? '<span class="btn-ico">▶</span> Resume Tournament'
+      : '<span class="btn-ico">▶</span> Enter Tournament';
+
+    document.getElementById('tb-eyebrow').textContent = isPaused
+      ? `⏸️ TOURNAMENT PAUSED (FREE PLAY) · MATCH ${doneCount + 1} OF ${t.matches.length}`
+      : `🏁 TOURNAMENT IN PROGRESS · MATCH ${doneCount + 1} OF ${t.matches.length}`;
     document.getElementById('tb-game-title').textContent = match.gameTitle;
     document.getElementById('tb-players').innerHTML = formatMatchPlayersHtml(ev, match.playerIds);
 
@@ -784,17 +1194,16 @@
         ? `On deck: ${upcoming[0].gameTitle} (${formatMatchPlayersText(ev, upcoming[0].playerIds)})${upcoming.length > 1 ? ` +${upcoming.length - 1} more` : ''}`
         : 'Final match before the Victory Podium!';
 
-    playBtn.textContent = '▶ PLAY NEXT MATCH';
-    skipBtn.classList.remove('hidden');
-    stopBtn.textContent = '✕ End';
+    playBtn.textContent = isPaused ? '▶ RESUME TOURNAMENT' : '▶ ENTER TOURNAMENT STAGE';
+    hostBtn.textContent = '⚙️ Host Menu';
   }
 
   function openTournamentModal() {
     const ev = state.eventPayload?.event;
     if (!ev) return;
 
-    if (ev.tournament && ev.tournament.status === 'running') {
-      launchNextTournamentMatch();
+    if (ev.tournament && (ev.tournament.status === 'running' || ev.tournament.status === 'paused')) {
+      resumeAndEnterOlympics();
       return;
     }
     if (ev.tournament && ev.tournament.status === 'finished') {
@@ -815,6 +1224,8 @@
     }
 
     state.tourneyShuffle = false;
+    state.tourneyGameIds = new Set(ev.games.map((g) => g.id));
+    state.tourneyPlayerIds = new Set(ev.players.map((p) => p.id));
     renderTournamentPreview(ev);
     document.getElementById('modal-tournament').classList.remove('hidden');
     ensureFocus(document.getElementById('btn-tourney-go'));
@@ -830,10 +1241,47 @@
       ? '🔀 Order: Shuffled'
       : '🔀 Order: Listed';
 
-    // Estimate match list client-side for preview
-    const players = ev.players;
+    // Render game filter chips
+    const gPicker = document.getElementById('tourney-games-picker');
+    gPicker.innerHTML = '';
+    for (const g of ev.games) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = state.tourneyGameIds.has(g.id);
+      btn.className = `tourney-chip${active ? ' selected' : ''}`;
+      btn.setAttribute('data-nav', '');
+      btn.textContent = `${active ? '✓ ' : ''}${g.title} (${g.playerMode})`;
+      btn.addEventListener('click', () => {
+        if (state.tourneyGameIds.has(g.id)) state.tourneyGameIds.delete(g.id);
+        else state.tourneyGameIds.add(g.id);
+        renderTournamentPreview(ev);
+      });
+      gPicker.appendChild(btn);
+    }
+
+    // Render player filter chips
+    const pPicker = document.getElementById('tourney-players-picker');
+    pPicker.innerHTML = '';
+    for (const p of ev.players) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = state.tourneyPlayerIds.has(p.id);
+      btn.className = `tourney-chip${active ? ' selected' : ''}`;
+      btn.setAttribute('data-nav', '');
+      btn.textContent = `${active ? '✓ ' : ''}${p.emoji} ${p.name}`;
+      btn.addEventListener('click', () => {
+        if (state.tourneyPlayerIds.has(p.id)) state.tourneyPlayerIds.delete(p.id);
+        else state.tourneyPlayerIds.add(p.id);
+        renderTournamentPreview(ev);
+      });
+      pPicker.appendChild(btn);
+    }
+
+    const games = ev.games.filter((g) => state.tourneyGameIds.has(g.id));
+    const players = ev.players.filter((p) => state.tourneyPlayerIds.has(p.id));
     const preview = [];
-    ev.games.forEach((g, gIdx) => {
+    games.forEach((g, gIdx) => {
+      if (players.length === 0) return;
       const off = gIdx % players.length;
       const rot = [...players.slice(off), ...players.slice(0, off)];
       if (g.playerMode === '1P' || rot.length === 1) {
@@ -849,8 +1297,14 @@
       }
     });
 
+    const estMins = Math.max(1, Math.round(preview.length * 2));
+    const goBtn = document.getElementById('btn-tourney-go');
+    goBtn.disabled = preview.length === 0;
+
     document.getElementById('tourney-summary').textContent =
-      `Everyone will compete across all ${ev.games.length} game${ev.games.length === 1 ? '' : 's'} (${preview.length} total match${preview.length === 1 ? '' : 'es'}), ending with the Victory Podium!`;
+      preview.length > 0
+        ? `${players.length} player${players.length === 1 ? '' : 's'} · ${games.length} game${games.length === 1 ? '' : 's'} · ${preview.length} match${preview.length === 1 ? '' : 'es'} (~${estMins} min). Each turn clearly announces who's up next and waits for controller confirmation.`
+        : 'Select at least 1 game and 1 player to build the tournament schedule.';
 
     const list = document.getElementById('tourney-preview');
     list.innerHTML = '';
@@ -868,28 +1322,233 @@
       await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/start`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ shuffleGames: state.tourneyShuffle }),
+        body: JSON.stringify({
+          shuffleGames: state.tourneyShuffle,
+          gameIds: Array.from(state.tourneyGameIds),
+          playerIds: Array.from(state.tourneyPlayerIds),
+        }),
       });
       sfx.notify();
       closeTournamentModal();
       await refreshAll(state.viewingEventId);
-      showToast('🏁 Tournament started! First match is ready.');
-      ensureFocus(document.getElementById('btn-tb-play'));
+      openOlympicsStage();
     } catch (err) {
       showToast(`Error: ${err.message}`);
     }
   }
 
-  function launchNextTournamentMatch() {
+  async function resumeAndEnterOlympics() {
+    const ev = state.eventPayload?.event;
+    if (!ev || !ev.tournament) return;
+    if (ev.tournament.status === 'finished') {
+      openVictoryScreen();
+      return;
+    }
+    if (ev.tournament.status === 'paused') {
+      try {
+        await api(`/api/events/${encodeURIComponent(ev.id)}/tournament/resume`, { method: 'POST' });
+        await refreshAll(ev.id);
+      } catch (err) {
+        showToast(`Could not resume: ${err.message}`);
+        return;
+      }
+    }
+    openOlympicsStage();
+  }
+
+  // ---- Fullscreen Olympics Ready Check Stage ----
+  function openOlympicsStage() {
     const ev = state.eventPayload?.event;
     const t = ev?.tournament;
     if (!t) return;
     if (t.status === 'finished') {
+      closeOlympicsStage();
+      openVictoryScreen();
+      return;
+    }
+
+    const match = t.matches[t.currentIndex];
+    if (!match) {
+      closeOlympicsStage();
+      openVictoryScreen();
+      return;
+    }
+
+    clearTimeout(state.olympics.launchTimer);
+    state.olympics.active = true;
+    state.olympics.matchId = match.id;
+    state.olympics.ready = [false, false];
+    state.olympics.launching = false;
+    state.olympics.prevPadA = [true, true]; // Prevent held A from immediately confirming on open
+    state.olympics.prevPadB = [true, true];
+
+    document.getElementById('olympics-stage').classList.remove('hidden');
+    renderOlympicsStage();
+    sfx.notify();
+  }
+
+  function closeOlympicsStage() {
+    clearTimeout(state.olympics.launchTimer);
+    state.olympics.active = false;
+    state.olympics.launching = false;
+    document.getElementById('olympics-stage').classList.add('hidden');
+  }
+
+  function renderOlympicsStage() {
+    const payload = state.eventPayload;
+    const ev = payload?.event;
+    const t = ev?.tournament;
+    if (!ev || !t) return;
+
+    if (t.status === 'finished') {
+      closeOlympicsStage();
+      openVictoryScreen();
+      return;
+    }
+
+    const match = t.matches[t.currentIndex];
+    if (!match) {
+      closeOlympicsStage();
+      openVictoryScreen();
+      return;
+    }
+
+    if (state.olympics.matchId !== match.id) {
+      state.olympics.matchId = match.id;
+      state.olympics.ready = [false, false];
+      state.olympics.launching = false;
+    }
+
+    const game = ev.games.find((g) => g.id === match.gameId);
+    const matchPlayers = match.playerIds.map((id) => getPlayerById(ev, id)).filter(Boolean);
+    state.olympics.playerCount = Math.max(1, Math.min(2, matchPlayers.length));
+
+    const doneCount = t.matches.filter((m) => m.status !== 'pending').length;
+    const totalMatches = t.matches.length;
+    const pct = totalMatches > 0 ? Math.round((doneCount / totalMatches) * 100) : 0;
+
+    document.getElementById('oly-eyebrow').textContent =
+      `🏁 ${ev.name.toUpperCase()} TOURNAMENT · MATCH ${doneCount + 1} OF ${totalMatches}`;
+    document.getElementById('oly-progress-fill').style.width = `${pct}%`;
+
+    // Game info
+    const uniqueGameIds = Array.from(new Set(t.matches.map((m) => m.gameId)));
+    const gameNum = uniqueGameIds.indexOf(match.gameId) + 1;
+    document.getElementById('oly-game-eyebrow').textContent =
+      `EVENT ${gameNum} OF ${uniqueGameIds.length}`;
+    document.getElementById('oly-game-title').textContent = game ? game.title : match.gameTitle;
+    document.getElementById('oly-game-meta').textContent = game
+      ? `by ${game.author} · ${matchPlayers.length}P Match`
+      : `${matchPlayers.length}P Match`;
+
+    const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
+    const p1KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p1?.a || 'Space') : 'Space';
+    const p2KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p2?.a || 'Enter') : 'Enter';
+
+    document.getElementById('oly-instruction').innerHTML =
+      matchPlayers.length === 2
+        ? `<strong>${escapeHtml(matchPlayers[0].name)}</strong> &amp; <strong>${escapeHtml(matchPlayers[1].name)}</strong> — GRAB CONTROLLERS &amp; CONFIRM READY!`
+        : `<strong>${escapeHtml(matchPlayers[0]?.name || 'PLAYER 1')}</strong> — GRAB CONTROLLER 1 &amp; CONFIRM READY!`;
+
+    const cardsEl = document.getElementById('oly-ready-cards');
+    cardsEl.innerHTML = '';
+
+    matchPlayers.slice(0, 2).forEach((p, idx) => {
+      if (idx === 1) {
+        const vs = document.createElement('div');
+        vs.className = 'oly-vs-badge';
+        vs.textContent = 'VS';
+        cardsEl.appendChild(vs);
+      }
+
+      const isReady = Boolean(state.olympics.ready[idx]);
+      const ctrlText =
+        idx === 0
+          ? `🎮 Controller 1 [A]  ·  Key [${p1KeyLabel}]`
+          : `🎮 Controller 2 [A]  ·  Key [${p2KeyLabel}]`;
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `oly-player-card slot-p${idx + 1}${isReady ? ' is-ready' : ''}`;
+      card.innerHTML = `
+        <div class="oly-slot-tag">PLAYER ${idx + 1} · CONTROLLER ${idx + 1}</div>
+        <div class="avatar-circle oly-avatar" style="border-color:${escapeAttr(p.color)}">${escapeHtml(p.emoji)}</div>
+        <div class="oly-player-name">${escapeHtml(p.name)}</div>
+        <div class="oly-ctrl-hint">${escapeHtml(ctrlText)}</div>
+        <div class="oly-ready-pill">${isReady ? '✅ READY!' : '⏳ PRESS A OR CLICK TO CONFIRM'}</div>
+      `;
+      card.addEventListener('click', () => {
+        if (state.olympics.launching) return;
+        setOlympicsReady(idx, !state.olympics.ready[idx]);
+      });
+      cardsEl.appendChild(card);
+    });
+
+    document.getElementById('oly-launch-banner').classList.toggle('hidden', !state.olympics.launching);
+
+    // Bottom bar: On deck + mini standings
+    const upcoming = t.matches.slice(t.currentIndex + 1).filter((m) => m.status === 'pending');
+    document.getElementById('oly-ondeck-text').textContent =
+      upcoming.length > 0
+        ? `${upcoming[0].gameTitle} — ${formatMatchPlayersText(ev, upcoming[0].playerIds)}`
+        : '🏆 Final Match — Victory Podium follows!';
+
+    const miniLb = document.getElementById('oly-mini-lb');
+    miniLb.innerHTML = '';
+    const top3 = (payload.leaderboard || []).slice(0, 3);
+    top3.forEach((row) => {
+      const medal = row.rank === 1 ? '🥇' : row.rank === 2 ? '🥈' : '🥉';
+      const pill = document.createElement('div');
+      pill.className = 'oly-lb-pill';
+      pill.innerHTML = `<span>${medal}</span><span>${escapeHtml(row.emoji)} ${escapeHtml(row.name)}</span><span style="color:var(--gold)">${row.totalPoints}pt</span>`;
+      miniLb.appendChild(pill);
+    });
+  }
+
+  function setOlympicsReady(slotIdx, value) {
+    if (state.olympics.launching) return;
+    if (slotIdx < 0 || slotIdx >= state.olympics.playerCount) return;
+    if (state.olympics.ready[slotIdx] === value) return;
+
+    state.olympics.ready[slotIdx] = value;
+    if (value) {
+      if (slotIdx === 0) sfx.readyP1();
+      else sfx.readyP2();
+    } else {
+      sfx.back();
+    }
+
+    const allReady =
+      state.olympics.playerCount === 1
+        ? state.olympics.ready[0]
+        : state.olympics.ready[0] && state.olympics.ready[1];
+
+    if (allReady) {
+      state.olympics.launching = true;
+      renderOlympicsStage();
+      sfx.launchGo();
+      clearTimeout(state.olympics.launchTimer);
+      state.olympics.launchTimer = setTimeout(() => {
+        state.olympics.launching = false;
+        launchCurrentOlympicsMatch();
+      }, 950);
+    } else {
+      renderOlympicsStage();
+    }
+  }
+
+  function launchCurrentOlympicsMatch() {
+    const ev = state.eventPayload?.event;
+    const t = ev?.tournament;
+    if (!t) return;
+    if (t.status === 'finished') {
+      closeOlympicsStage();
       openVictoryScreen();
       return;
     }
     const match = t.matches[t.currentIndex];
     if (!match) {
+      closeOlympicsStage();
       openVictoryScreen();
       return;
     }
@@ -899,9 +1558,7 @@
       skipTournamentMatch();
       return;
     }
-    const matchPlayers = match.playerIds
-      .map((id) => getPlayerById(ev, id))
-      .filter(Boolean);
+    const matchPlayers = match.playerIds.map((id) => getPlayerById(ev, id)).filter(Boolean);
     if (matchPlayers.length === 0) {
       showToast('Players no longer in roster — skipping match.');
       skipTournamentMatch();
@@ -922,30 +1579,229 @@
     loadGameIntoIframe();
   }
 
+  // ---- Host Meta Menu (Esc / Select+Start) ----
+  function openHostMenu(origin) {
+    pauseResultAutoAdvance();
+    state.hostMenuOrigin = origin || 'ready';
+    state.hostCancelArmed = false;
+    document.getElementById('btn-host-cancel').textContent = '🗑️ Reset Tournament';
+
+    const fromResultOrAbort = origin === 'result' || origin === 'abort';
+    document.getElementById('btn-host-replay').classList.toggle('hidden', !fromResultOrAbort);
+    document.getElementById('btn-host-override').classList.toggle('hidden', !fromResultOrAbort);
+
+    renderHostMenu();
+    document.getElementById('modal-host-menu').classList.remove('hidden');
+    ensureFocus(document.getElementById('btn-host-resume'));
+  }
+
+  function closeHostMenu() {
+    document.getElementById('modal-host-menu').classList.add('hidden');
+    const origin = state.hostMenuOrigin;
+    state.hostMenuOrigin = null;
+
+    if (origin === 'result' && !document.getElementById('overlay-result').classList.contains('hidden')) {
+      resumeResultAutoAdvance();
+      ensureFocus(document.getElementById('btn-result-next'));
+    } else if (origin === 'abort' && !document.getElementById('overlay-abort').classList.contains('hidden')) {
+      ensureFocus(document.getElementById('btn-resume-game'));
+    } else if (origin === 'ready' && !document.getElementById('olympics-stage').classList.contains('hidden')) {
+      state.olympics.prevPadA = [true, true];
+      state.olympics.prevPadB = [true, true];
+    } else {
+      ensureFocus();
+    }
+  }
+
+  function renderHostMenu() {
+    const ev = state.eventPayload?.event;
+    const t = ev?.tournament;
+    const listEl = document.getElementById('host-queue-list');
+    const countEl = document.getElementById('host-queue-count');
+    listEl.innerHTML = '';
+
+    if (!ev || !t) {
+      countEl.textContent = 'No tournament';
+      return;
+    }
+
+    const done = t.matches.filter((m) => m.status !== 'pending').length;
+    countEl.textContent = `${done} / ${t.matches.length} done`;
+
+    t.matches.forEach((m, idx) => {
+      const isCurrent = t.status !== 'finished' && idx === t.currentIndex;
+      const row = document.createElement('div');
+      row.className = `host-q-row${isCurrent ? ' is-current' : ''}${m.status === 'completed' || m.status === 'skipped' ? ' is-done' : ''}`;
+
+      const statusLabel =
+        isCurrent
+          ? '▶ NEXT'
+          : m.status === 'completed'
+          ? '✅ DONE'
+          : m.status === 'skipped'
+          ? '⏭ SKIPPED'
+          : '⏳ QUEUED';
+
+      const who = formatMatchPlayersText(ev, m.playerIds);
+      row.innerHTML = `
+        <div class="host-q-main">
+          <span class="host-q-status">${statusLabel}</span>
+          <span>#${idx + 1} · ${escapeHtml(m.gameTitle)}</span>
+          <span style="color:var(--cyan)">${escapeHtml(who)}</span>
+        </div>
+        <div class="host-q-actions"></div>
+      `;
+
+      const acts = row.querySelector('.host-q-actions');
+
+      if (!isCurrent) {
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'arcade-btn btn-secondary btn-xs';
+        jumpBtn.setAttribute('data-nav', '');
+        jumpBtn.textContent = m.status === 'pending' ? '▶ Play Next' : '🔄 Replay';
+        jumpBtn.addEventListener('click', () => jumpToTournamentMatch(m.id, m.status !== 'pending'));
+        acts.appendChild(jumpBtn);
+      }
+
+      if (m.status === 'pending' && idx > 0) {
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'arcade-btn btn-ghost btn-xs';
+        upBtn.setAttribute('data-nav', '');
+        upBtn.textContent = '↑';
+        upBtn.title = 'Move up';
+        upBtn.addEventListener('click', () => moveTournamentMatch(idx, -1));
+        acts.appendChild(upBtn);
+      }
+
+      if (m.status === 'pending' && idx < t.matches.length - 1) {
+        const dnBtn = document.createElement('button');
+        dnBtn.type = 'button';
+        dnBtn.className = 'arcade-btn btn-ghost btn-xs';
+        dnBtn.setAttribute('data-nav', '');
+        dnBtn.textContent = '↓';
+        dnBtn.title = 'Move down';
+        dnBtn.addEventListener('click', () => moveTournamentMatch(idx, 1));
+        acts.appendChild(dnBtn);
+      }
+
+      listEl.appendChild(row);
+    });
+  }
+
+  async function pauseTournamentForFreePlay() {
+    clearResultAutoAdvance();
+    try {
+      await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/pause`, {
+        method: 'POST',
+      });
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      closeOlympicsStage();
+      stopIframeSilently();
+      await refreshAll(state.viewingEventId);
+      showToast('🕹️ Tournament paused — Free Play unlocked! Resume anytime.');
+      ensureFocus(document.getElementById('btn-tb-play'));
+    } catch (err) {
+      showToast(`Pause failed: ${err.message}`);
+    }
+  }
+
   async function skipTournamentMatch() {
+    clearResultAutoAdvance();
     try {
       const res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/skip`, {
         method: 'POST',
       });
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      stopIframeSilently();
       await refreshAll(state.viewingEventId);
       if (res.tournament?.status === 'finished') {
-        showToast('All matches done! Ready to crown the winner!');
+        closeOlympicsStage();
+        showToast('All matches done! Ready to crown the champion!');
         openVictoryScreen();
       } else {
         showToast('Skipped to next match.');
+        openOlympicsStage();
       }
     } catch (err) {
       showToast(`Skip failed: ${err.message}`);
     }
   }
 
+  async function jumpToTournamentMatch(matchId, replay) {
+    clearResultAutoAdvance();
+    try {
+      await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/jump`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ matchId, replay }),
+      });
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      stopIframeSilently();
+      await refreshAll(state.viewingEventId);
+      openOlympicsStage();
+    } catch (err) {
+      showToast(`Jump failed: ${err.message}`);
+    }
+  }
+
+  async function moveTournamentMatch(idx, delta) {
+    const t = state.eventPayload?.event?.tournament;
+    if (!t) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= t.matches.length) return;
+    const ids = t.matches.map((m) => m.id);
+    const tmp = ids[idx];
+    ids[idx] = ids[nextIdx];
+    ids[nextIdx] = tmp;
+    try {
+      await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/reorder`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ matchIds: ids }),
+      });
+      await refreshAll(state.viewingEventId);
+      renderHostMenu();
+    } catch (err) {
+      showToast(`Reorder failed: ${err.message}`);
+    }
+  }
+
+  async function finishTournamentEarly() {
+    clearResultAutoAdvance();
+    try {
+      await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/finish`, {
+        method: 'POST',
+      });
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      closeOlympicsStage();
+      stopIframeSilently();
+      await refreshAll(state.viewingEventId);
+      openVictoryScreen();
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  }
+
   async function stopTournament() {
+    if (!state.hostCancelArmed) {
+      state.hostCancelArmed = true;
+      document.getElementById('btn-host-cancel').textContent = '⚠️ Confirm Reset';
+      showToast('Press again to reset the tournament queue (scores are kept).');
+      return;
+    }
+    clearResultAutoAdvance();
     try {
       await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/tournament/stop`, {
         method: 'POST',
       });
+      state.hostCancelArmed = false;
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      closeOlympicsStage();
+      stopIframeSilently();
       await refreshAll(state.viewingEventId);
-      showToast('Tournament banner dismissed.');
+      showToast('Tournament queue cleared.');
       ensureFocus();
     } catch (err) {
       showToast(`Error: ${err.message}`);
@@ -1041,22 +1897,117 @@
   }
 
   // ============================================================
-  // Add Player Modal (Quick Avatar Picker)
+  // Manage Players Modal & Add/Edit Player Modal (84 Categorized Avatars)
   // ============================================================
+  function openManagePlayersModal() {
+    state.deleteArmedPlayerId = null;
+    renderManagePlayersModal();
+    document.getElementById('modal-manage-players').classList.remove('hidden');
+    ensureFocus(document.getElementById('btn-manage-add-player'));
+  }
+
+  function closeManagePlayersModal() {
+    document.getElementById('modal-manage-players').classList.add('hidden');
+    state.deleteArmedPlayerId = null;
+    ensureFocus();
+  }
+
+  function renderManagePlayersModal() {
+    const payload = state.eventPayload;
+    const ev = payload?.event;
+    const list = document.getElementById('manage-players-list');
+    list.innerHTML = '';
+    if (!ev || ev.players.length === 0) {
+      list.innerHTML = `<div class="empty-state" style="padding:28px;font-size:18px;">No players in this event yet. Click <strong>➕ Add Player</strong> above!</div>`;
+      return;
+    }
+
+    const lbById = new Map((payload.leaderboard || []).map((r) => [r.playerId, r]));
+
+    for (const p of ev.players) {
+      const stats = lbById.get(p.id);
+      const metaText = stats
+        ? `${stats.totalPoints} pts · ${stats.gamesPlayed} game${stats.gamesPlayed === 1 ? '' : 's'} · ${stats.totalRuns} run${stats.totalRuns === 1 ? '' : 's'}`
+        : '0 pts · Ready to play';
+
+      const row = document.createElement('div');
+      row.className = 'manage-player-row';
+      row.innerHTML = `
+        <div class="manage-player-info">
+          <span class="avatar-circle" style="width:52px;height:52px;font-size:28px;border-color:${escapeAttr(p.color)}">${escapeHtml(p.emoji)}</span>
+          <div>
+            <div class="manage-player-name">${escapeHtml(p.name)}</div>
+            <div class="manage-player-meta">${escapeHtml(metaText)}</div>
+          </div>
+        </div>
+        <div class="manage-player-actions"></div>
+      `;
+
+      const acts = row.querySelector('.manage-player-actions');
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'arcade-btn btn-secondary btn-sm';
+      editBtn.setAttribute('data-nav', '');
+      editBtn.textContent = '✏️ Edit';
+      editBtn.addEventListener('click', () => {
+        state.returnToManageAfterPlayer = true;
+        openPlayerModal(false, p);
+      });
+      acts.appendChild(editBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'arcade-btn btn-danger btn-sm';
+      delBtn.setAttribute('data-nav', '');
+      delBtn.textContent = state.deleteArmedPlayerId === p.id ? '⚠️ Confirm Remove' : '🗑️ Remove';
+      delBtn.addEventListener('click', async () => {
+        if (state.deleteArmedPlayerId !== p.id) {
+          state.deleteArmedPlayerId = p.id;
+          renderManagePlayersModal();
+          showToast(`Press Remove again to remove ${p.name}.`);
+          return;
+        }
+        await removePlayerById(p);
+      });
+      acts.appendChild(delBtn);
+
+      list.appendChild(row);
+    }
+  }
+
+  async function removePlayerById(player) {
+    try {
+      await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/players/${encodeURIComponent(player.id)}`, {
+        method: 'DELETE',
+      });
+      state.deleteArmedPlayerId = null;
+      sfx.back();
+      showToast(`Removed ${player.emoji} ${player.name}.`);
+      await refreshAll(state.viewingEventId);
+      if (!document.getElementById('modal-player').classList.contains('hidden')) {
+        closePlayerModal();
+      }
+    } catch (err) {
+      showToast(`Remove failed: ${err.message}`);
+    }
+  }
+
   function buildAvatarPickers() {
-    const emojiGrid = document.getElementById('emoji-grid');
-    emojiGrid.innerHTML = '';
-    for (const emoji of AVATAR_EMOJIS) {
+    const catsEl = document.getElementById('emoji-cats');
+    catsEl.innerHTML = '';
+    for (const cat of AVATAR_CATEGORIES) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'emoji-btn';
-      btn.textContent = emoji;
+      btn.className = `emoji-cat-btn${cat.id === state.avatarCategory ? ' active' : ''}`;
+      btn.textContent = cat.label;
+      btn.setAttribute('data-cat', cat.id);
       btn.setAttribute('data-nav', '');
       btn.addEventListener('click', () => {
-        state.pickedEmoji = emoji;
-        syncAvatarPreview();
+        state.avatarCategory = cat.id;
+        renderEmojiGrid();
       });
-      emojiGrid.appendChild(btn);
+      catsEl.appendChild(btn);
     }
 
     const colorGrid = document.getElementById('color-grid');
@@ -1074,6 +2025,31 @@
       });
       colorGrid.appendChild(btn);
     }
+
+    renderEmojiGrid();
+  }
+
+  function renderEmojiGrid() {
+    document.querySelectorAll('#emoji-cats .emoji-cat-btn').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-cat') === state.avatarCategory);
+    });
+
+    const cat = AVATAR_CATEGORIES.find((c) => c.id === state.avatarCategory) || AVATAR_CATEGORIES[0];
+    const emojiGrid = document.getElementById('emoji-grid');
+    emojiGrid.innerHTML = '';
+    for (const emoji of cat.emojis) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `emoji-btn${emoji === state.pickedEmoji ? ' selected' : ''}`;
+      btn.textContent = emoji;
+      btn.setAttribute('data-nav', '');
+      btn.addEventListener('click', () => {
+        state.pickedEmoji = emoji;
+        document.getElementById('input-custom-emoji').value = '';
+        syncAvatarPreview();
+      });
+      emojiGrid.appendChild(btn);
+    }
   }
 
   function syncAvatarPreview() {
@@ -1090,32 +2066,64 @@
   }
 
   function randomizeAvatar() {
-    state.pickedEmoji = AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)];
+    state.pickedEmoji = ALL_AVATAR_EMOJIS[Math.floor(Math.random() * ALL_AVATAR_EMOJIS.length)];
     state.pickedColor = RING_COLORS[Math.floor(Math.random() * RING_COLORS.length)];
+    document.getElementById('input-custom-emoji').value = '';
     syncAvatarPreview();
     sfx.select();
   }
 
-  function openPlayerModal(fromLaunch = false) {
+  function openPlayerModal(fromLaunch = false, editingPlayer = null) {
     state.returnToLaunchAfterPlayer = fromLaunch;
-    document.getElementById('input-player-name').value = '';
-    randomizeAvatar();
+    state.editingPlayer = editingPlayer || null;
+    state.deleteArmedPlayerId = null;
+
+    const titleEl = document.getElementById('modal-player-title');
+    const saveBtn = document.getElementById('btn-save-player');
+    const delBtn = document.getElementById('btn-delete-player');
+    const nameInput = document.getElementById('input-player-name');
+    const customEmojiInput = document.getElementById('input-custom-emoji');
+
+    customEmojiInput.value = '';
+    if (editingPlayer) {
+      titleEl.textContent = `✏️ EDIT PLAYER`;
+      saveBtn.textContent = '💾 Save Changes';
+      delBtn.textContent = '🗑️ Remove Player';
+      delBtn.classList.remove('hidden');
+      nameInput.value = editingPlayer.name;
+      state.pickedEmoji = editingPlayer.emoji;
+      state.pickedColor = editingPlayer.color;
+      syncAvatarPreview();
+    } else {
+      titleEl.textContent = '➕ JOIN AS PLAYER';
+      saveBtn.textContent = '✅ Join Event';
+      delBtn.classList.add('hidden');
+      nameInput.value = '';
+      randomizeAvatar();
+    }
+
     document.getElementById('modal-player').classList.remove('hidden');
-    ensureFocus(document.getElementById('input-player-name'));
+    ensureFocus(nameInput);
   }
 
   function closePlayerModal() {
     document.getElementById('modal-player').classList.add('hidden');
+    state.editingPlayer = null;
+    state.deleteArmedPlayerId = null;
     if (state.returnToLaunchAfterPlayer && state.selectedGame) {
       state.returnToLaunchAfterPlayer = false;
       renderLaunchModal();
       ensureFocus(document.getElementById('btn-launch-official'));
+    } else if (state.returnToManageAfterPlayer) {
+      state.returnToManageAfterPlayer = false;
+      renderManagePlayersModal();
+      ensureFocus();
     } else {
       ensureFocus();
     }
   }
 
-  async function submitNewPlayer() {
+  async function submitPlayerForm() {
     const nameInput = document.getElementById('input-player-name');
     const name = nameInput.value.trim();
     if (!name) {
@@ -1123,23 +2131,54 @@
       ensureFocus(nameInput);
       return;
     }
+
     try {
-      const res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/players`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          emoji: state.pickedEmoji,
-          color: state.pickedColor,
-        }),
-      });
-      sfx.notify();
-      showToast(`${res.player.emoji} ${res.player.name} joined!`);
+      if (state.editingPlayer) {
+        const res = await api(
+          `/api/events/${encodeURIComponent(state.viewingEventId)}/players/${encodeURIComponent(state.editingPlayer.id)}`,
+          {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name,
+              emoji: state.pickedEmoji,
+              color: state.pickedColor,
+            }),
+          }
+        );
+        sfx.notify();
+        showToast(`Updated ${res.player.emoji} ${res.player.name}!`);
+      } else {
+        const res = await api(`/api/events/${encodeURIComponent(state.viewingEventId)}/players`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            emoji: state.pickedEmoji,
+            color: state.pickedColor,
+          }),
+        });
+        sfx.notify();
+        showToast(`${res.player.emoji} ${res.player.name} joined!`);
+      }
       await refreshAll(state.viewingEventId);
       closePlayerModal();
     } catch (err) {
       showToast(`Error: ${err.message}`);
     }
+  }
+
+  async function handleDeleteEditingPlayer() {
+    const p = state.editingPlayer;
+    if (!p) return;
+    const delBtn = document.getElementById('btn-delete-player');
+    if (state.deleteArmedPlayerId !== p.id) {
+      state.deleteArmedPlayerId = p.id;
+      delBtn.textContent = '⚠️ Confirm Remove';
+      showToast(`Press Remove again to delete ${p.name}.`);
+      return;
+    }
+    await removePlayerById(p);
   }
 
   // ============================================================
@@ -1306,25 +2345,10 @@
     const run = state.running;
     if (!run) return;
 
+    clearResultAutoAdvance();
     run.lastRunId = null;
     run.lastResult = null;
 
-    const params = new URLSearchParams();
-    params.set('mode', run.mode);
-    if (run.mode === 'official') {
-      params.set('players', String(run.players.length));
-      if (run.players[0]) {
-        params.set('p1', run.players[0].name);
-        params.set('p1Color', run.players[0].color);
-      }
-      if (run.players[1]) {
-        params.set('p2', run.players[1].name);
-        params.set('p2Color', run.players[1].color);
-      }
-    }
-    params.set('_t', String(Date.now()));
-
-    const src = `/events/${encodeURIComponent(run.eventId)}/games/${encodeURIComponent(run.game.file)}?${params.toString()}`;
     const runner = document.getElementById('game-runner');
     const frame = document.getElementById('game-frame');
     const hud = document.getElementById('runner-hud');
@@ -1336,7 +2360,9 @@
 
     if (run.mode === 'official') {
       const names = run.players.map((p) => `${p.emoji} ${p.name}`).join(' vs ');
-      hudLabel.textContent = `🏆 OFFICIAL: ${names}`;
+      hudLabel.textContent = run.tournamentMatchId
+        ? `🏁 TOURNAMENT: ${names}`
+        : `🏆 OFFICIAL: ${names}`;
     } else {
       hudLabel.textContent = `🕹️ PRACTICE: ${run.game.title}`;
     }
@@ -1346,10 +2372,59 @@
     state.hudTimer = setTimeout(() => hud.classList.add('dim'), 4000);
 
     runner.classList.remove('hidden');
-    frame.src = src;
-    setTimeout(() => {
-      try { frame.focus(); } catch {}
-    }, 120);
+
+    if (STANDALONE) {
+      const cfg = {
+        mode: run.mode,
+        players: run.mode === 'official' ? run.players.length : null,
+        p1Name: run.players[0]?.name || 'P1',
+        p2Name: run.players[1]?.name || 'P2',
+        p1Color: run.players[0]?.color || '#00f5d4',
+        p2Color: run.players[1]?.color || '#ff4d6d',
+      };
+      frame.removeAttribute('src');
+      frame.srcdoc = STANDALONE.buildGameSrcdoc(run.game, cfg);
+    } else {
+      const params = new URLSearchParams();
+      params.set('mode', run.mode);
+      if (run.mode === 'official') {
+        params.set('players', String(run.players.length));
+        if (run.players[0]) {
+          params.set('p1', run.players[0].name);
+          params.set('p1Color', run.players[0].color);
+        }
+        if (run.players[1]) {
+          params.set('p2', run.players[1].name);
+          params.set('p2Color', run.players[1].color);
+        }
+      }
+      params.set('_t', String(Date.now()));
+      frame.removeAttribute('srcdoc');
+      frame.src = `/events/${encodeURIComponent(run.eventId)}/games/${encodeURIComponent(run.game.file)}?${params.toString()}`;
+    }
+
+    const focusFrame = () => {
+      try {
+        frame.focus();
+        if (frame.contentWindow) frame.contentWindow.focus();
+      } catch {}
+    };
+    frame.onload = () => {
+      focusFrame();
+    };
+    setTimeout(focusFrame, 120);
+  }
+
+  function stopIframeSilently() {
+    clearResultAutoAdvance();
+    const frame = document.getElementById('game-frame');
+    frame.removeAttribute('srcdoc');
+    frame.src = 'about:blank';
+    document.getElementById('game-runner').classList.add('hidden');
+    document.getElementById('overlay-abort').classList.add('hidden');
+    document.getElementById('overlay-result').classList.add('hidden');
+    document.getElementById('overlay-override').classList.add('hidden');
+    state.running = null;
   }
 
   function openAbortOverlay() {
@@ -1357,8 +2432,15 @@
     if (!run) return;
     document.getElementById('abort-game-title').textContent = run.game.title;
     const isOfficial = run.mode === 'official';
+    const isOlympics = Boolean(run.tournamentMatchId);
+
     document.getElementById('btn-abort-override').classList.toggle('hidden', !isOfficial);
-    document.getElementById('abort-subtitle').textContent = isOfficial
+    document.getElementById('btn-abort-host').classList.toggle('hidden', !isOlympics);
+    document.getElementById('btn-abort-exit').classList.toggle('hidden', isOlympics);
+
+    document.getElementById('abort-subtitle').textContent = isOlympics
+      ? "Tournament match paused — resume playing, enter scores via Judge's Override, or open the Host Menu."
+      : isOfficial
       ? "Game crashed or didn't report a score? Use Judge's Override to record scores manually."
       : 'Practice run paused — resume or head back to the arcade.';
 
@@ -1381,13 +2463,7 @@
   }
 
   function exitGameRunner() {
-    const frame = document.getElementById('game-frame');
-    frame.src = 'about:blank';
-    document.getElementById('game-runner').classList.add('hidden');
-    document.getElementById('overlay-abort').classList.add('hidden');
-    document.getElementById('overlay-result').classList.add('hidden');
-    document.getElementById('overlay-override').classList.add('hidden');
-    state.running = null;
+    stopIframeSilently();
     refreshAll(state.viewingEventId).then(() => ensureFocus());
   }
 
@@ -1440,12 +2516,86 @@
     showResultOverlay(run, rawScores, winnerIndex, summary, false);
   }
 
+  function clearResultAutoAdvance() {
+    clearInterval(state.resultAutoTimer);
+    state.resultAutoTimer = null;
+    state.resultAutoRemainingMs = 0;
+  }
+
+  function pauseResultAutoAdvance() {
+    clearInterval(state.resultAutoTimer);
+    state.resultAutoTimer = null;
+  }
+
+  function startResultAutoAdvance(durationMs) {
+    clearResultAutoAdvance();
+    state.resultAutoTotalMs = durationMs;
+    state.resultAutoRemainingMs = durationMs;
+    updateResultAutoUI();
+    resumeResultAutoAdvance();
+  }
+
+  function resumeResultAutoAdvance() {
+    if (state.resultAutoRemainingMs <= 0) return;
+    clearInterval(state.resultAutoTimer);
+    state.resultAutoTimer = setInterval(() => {
+      state.resultAutoRemainingMs = Math.max(0, state.resultAutoRemainingMs - 100);
+      updateResultAutoUI();
+      if (state.resultAutoRemainingMs <= 0) {
+        clearResultAutoAdvance();
+        proceedAfterOlympicsResult();
+      }
+    }, 100);
+  }
+
+  function updateResultAutoUI() {
+    const ev = state.eventPayload?.event;
+    const t = ev?.tournament;
+    const secs = Math.ceil(state.resultAutoRemainingMs / 1000);
+    const pct = state.resultAutoTotalMs > 0
+      ? Math.max(0, Math.min(100, (state.resultAutoRemainingMs / state.resultAutoTotalMs) * 100))
+      : 0;
+
+    const labelEl = document.getElementById('result-auto-label');
+    const fillEl = document.getElementById('result-auto-fill');
+    if (fillEl) fillEl.style.width = `${pct}%`;
+
+    if (labelEl) {
+      if (t && t.status === 'finished') {
+        labelEl.textContent = `🏆 Victory Podium starting in ${secs}s...`;
+      } else if (t) {
+        const nextM = t.matches[t.currentIndex];
+        const who = nextM ? formatMatchPlayersText(ev, nextM.playerIds) : '';
+        labelEl.textContent = nextM
+          ? `⏭ Next up: ${nextM.gameTitle} (${who}) in ${secs}s...`
+          : `🏆 Victory Podium in ${secs}s...`;
+      }
+    }
+  }
+
+  function proceedAfterOlympicsResult() {
+    clearResultAutoAdvance();
+    const ev = state.eventPayload?.event;
+    const t = ev?.tournament;
+    stopIframeSilently();
+    if (!t || t.status === 'finished') {
+      closeOlympicsStage();
+      openVictoryScreen();
+    } else {
+      openOlympicsStage();
+    }
+  }
+
   function showResultOverlay(run, rawScores, winnerIndex, summary, wasOverride) {
     sfx.notify();
+    clearResultAutoAdvance();
+
     const badge = document.getElementById('result-badge');
     if (run.mode === 'official') {
       badge.textContent = wasOverride
         ? "⚖️ JUDGE'S OVERRIDE SAVED"
+        : run.tournamentMatchId
+        ? '🏁 TOURNAMENT SCORE RECORDED'
         : '🏆 OFFICIAL RESULT RECORDED';
       badge.classList.remove('practice');
     } else {
@@ -1497,38 +2647,42 @@
       }
     }
 
-    document.getElementById('btn-result-override').classList.toggle('hidden', run.mode !== 'official');
-
-    // Tournament progression button on results overlay
+    const isOlympics = Boolean(run.tournamentMatchId && state.eventPayload?.event?.tournament);
     const nextBtn = document.getElementById('btn-result-next');
-    const ev = state.eventPayload?.event;
-    const t = ev?.tournament;
-    if (run.tournamentMatchId && t) {
+    const againBtn = document.getElementById('btn-result-again');
+    const overrideBtn = document.getElementById('btn-result-override');
+    const doneBtn = document.getElementById('btn-result-done');
+    const autoWrap = document.getElementById('result-auto-wrap');
+
+    if (isOlympics) {
+      // Guided Olympics mode: auto-advance with NO quit/replay buttons exposed to kids!
+      const t = state.eventPayload.event.tournament;
+      againBtn.classList.add('hidden');
+      overrideBtn.classList.add('hidden');
+      doneBtn.classList.add('hidden');
       nextBtn.classList.remove('hidden');
-      if (t.status === 'finished') {
-        nextBtn.textContent = '🏆 CROWN THE WINNER!';
-      } else {
-        const nextM = t.matches[t.currentIndex];
-        const who = nextM ? formatMatchPlayersText(ev, nextM.playerIds) : '';
-        nextBtn.textContent = nextM ? `▶ Next: ${nextM.gameTitle} (${who})` : '🏆 CROWN THE WINNER!';
-      }
+      autoWrap.classList.remove('hidden');
+      nextBtn.textContent = t.status === 'finished' ? '🏆 Go to Victory Podium' : '▶ Next Players Now';
+      startResultAutoAdvance(6000);
     } else {
+      againBtn.classList.remove('hidden');
+      overrideBtn.classList.toggle('hidden', run.mode !== 'official');
+      doneBtn.classList.remove('hidden');
       nextBtn.classList.add('hidden');
+      autoWrap.classList.add('hidden');
     }
 
     document.getElementById('overlay-abort').classList.add('hidden');
     document.getElementById('overlay-override').classList.add('hidden');
     document.getElementById('overlay-result').classList.remove('hidden');
-    ensureFocus(
-      !nextBtn.classList.contains('hidden')
-        ? nextBtn
-        : document.getElementById('btn-result-done')
-    );
+    ensureFocus(isOlympics ? nextBtn : doneBtn);
   }
 
   function openOverrideOverlay() {
     const run = state.running;
     if (!run || run.mode !== 'official') return;
+
+    pauseResultAutoAdvance();
 
     const container = document.getElementById('override-inputs');
     container.innerHTML = '';
@@ -1557,6 +2711,12 @@
 
   function closeOverrideOverlay() {
     document.getElementById('overlay-override').classList.add('hidden');
+    if (
+      !document.getElementById('overlay-result').classList.contains('hidden') &&
+      state.running?.tournamentMatchId
+    ) {
+      resumeResultAutoAdvance();
+    }
     ensureFocus();
   }
 
@@ -1647,15 +2807,24 @@
   }
 
   function openEventsModal() {
-    document.getElementById('input-new-event').value = '';
-    document.getElementById('input-power-slider').value = '2';
-    document.getElementById('input-machine-note').value = '';
-    document.getElementById('input-event-style').value = 'freeform';
-    document.getElementById('input-event-theme').value = '';
-    syncPowerSliderUI();
+    document.getElementById('new-event-card').classList.toggle('hidden', Boolean(STANDALONE));
+    document.getElementById('standalone-events-box').classList.toggle('hidden', !STANDALONE);
+
+    if (!STANDALONE) {
+      document.getElementById('input-new-event').value = '';
+      document.getElementById('input-power-slider').value = '2';
+      document.getElementById('input-machine-note').value = '';
+      document.getElementById('input-event-style').value = 'freeform';
+      document.getElementById('input-event-theme').value = '';
+      syncPowerSliderUI();
+    }
     document.getElementById('modal-events').classList.remove('hidden');
     renderEventsModal();
-    ensureFocus(document.getElementById('input-new-event'));
+    ensureFocus(
+      STANDALONE
+        ? document.getElementById('btn-standalone-clear-scores')
+        : document.getElementById('input-new-event')
+    );
   }
 
   function closeEventsModal() {
@@ -1692,46 +2861,56 @@
 
       const actions = item.querySelector('.event-item-actions');
 
-      const btnOpen = document.createElement('button');
-      btnOpen.className = 'arcade-btn btn-sm btn-cyan';
-      btnOpen.setAttribute('data-nav', '');
-      btnOpen.textContent = ev.status === 'archived' ? '👁️ Browse' : '▶ Switch';
-      btnOpen.addEventListener('click', async () => {
-        if (ev.status !== 'archived') {
-          await api(`/api/events/${encodeURIComponent(ev.id)}/activate`, { method: 'POST' });
-        }
-        await refreshAll(ev.id);
-        showToast(`Viewing "${ev.name}"`);
-        closeEventsModal();
-      });
-      actions.appendChild(btnOpen);
-
-      const btnClone = document.createElement('button');
-      btnClone.className = 'arcade-btn btn-sm btn-gold';
-      btnClone.setAttribute('data-nav', '');
-      btnClone.textContent = '🔁 Replay Event';
-      btnClone.title = 'Clone all games into a fresh tournament with a clean leaderboard';
-      btnClone.addEventListener('click', async () => {
-        try {
-          const res = await api(`/api/events/${encodeURIComponent(ev.id)}/clone`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ keepPlayers: true, activate: true }),
-          });
-          sfx.notify();
-          showToast(`Cloned "${res.event.name}" with a clean leaderboard!`);
-          await refreshAll(res.event.id);
+      if (!STANDALONE) {
+        const btnOpen = document.createElement('button');
+        btnOpen.className = 'arcade-btn btn-sm btn-cyan';
+        btnOpen.setAttribute('data-nav', '');
+        btnOpen.textContent = ev.status === 'archived' ? '👁️ Browse' : '▶ Switch';
+        btnOpen.addEventListener('click', async () => {
+          if (ev.status !== 'archived') {
+            await api(`/api/events/${encodeURIComponent(ev.id)}/activate`, { method: 'POST' });
+          }
+          await refreshAll(ev.id);
+          showToast(`Viewing "${ev.name}"`);
           closeEventsModal();
-        } catch (err) {
-          showToast(`Clone failed: ${err.message}`);
-        }
-      });
-      actions.appendChild(btnClone);
+        });
+        actions.appendChild(btnOpen);
+
+        const btnClone = document.createElement('button');
+        btnClone.className = 'arcade-btn btn-sm btn-gold';
+        btnClone.setAttribute('data-nav', '');
+        btnClone.textContent = '🔁 Replay Event';
+        btnClone.title = 'Clone all games into a fresh tournament with a clean leaderboard';
+        btnClone.addEventListener('click', async () => {
+          try {
+            const res = await api(`/api/events/${encodeURIComponent(ev.id)}/clone`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ keepPlayers: true, activate: true }),
+            });
+            sfx.notify();
+            showToast(`Cloned "${res.event.name}" with a clean leaderboard!`);
+            await refreshAll(res.event.id);
+            closeEventsModal();
+          } catch (err) {
+            showToast(`Clone failed: ${err.message}`);
+          }
+        });
+        actions.appendChild(btnClone);
+
+        const btnExport = document.createElement('button');
+        btnExport.className = 'arcade-btn btn-sm btn-magenta';
+        btnExport.setAttribute('data-nav', '');
+        btnExport.textContent = '📦 Export HTML';
+        btnExport.title = 'Download a standalone single-file offline web page of this entire event';
+        btnExport.addEventListener('click', () => exportEventPage(ev.id, ev.name));
+        actions.appendChild(btnExport);
+      }
 
       const btnStatus = document.createElement('button');
       btnStatus.className = 'arcade-btn btn-sm btn-secondary';
       btnStatus.setAttribute('data-nav', '');
-      btnStatus.textContent = ev.status === 'archived' ? '🔓 Reopen' : '📦 Archive';
+      btnStatus.textContent = ev.status === 'archived' ? '🔓 Reopen' : '📥 Archive';
       btnStatus.addEventListener('click', async () => {
         const nextStatus = ev.status === 'archived' ? 'active' : 'archived';
         await api(`/api/events/${encodeURIComponent(ev.id)}/status`, {
@@ -1796,8 +2975,8 @@
 
     const archiveBtn = document.getElementById('btn-victory-archive');
     archiveBtn.classList.toggle('hidden', ev.status === 'archived');
+    document.getElementById('btn-victory-export').classList.toggle('hidden', Boolean(STANDALONE));
 
-    // Build Podium (visual order: 2nd, 1st, 3rd)
     const stage = document.getElementById('podium-stage');
     stage.innerHTML = '';
 
@@ -1829,7 +3008,6 @@
       stage.innerHTML = `<div class="empty-state" style="max-width:600px">No players registered in this event yet!</div>`;
     }
 
-    // Bonus Callouts
     const bonusEl = document.getElementById('bonus-callouts');
     bonusEl.innerHTML = '';
     const bonuses = payload.bonusAwards || [];
@@ -1847,7 +3025,6 @@
     document.getElementById('victory-screen').classList.remove('hidden');
     ensureFocus(document.getElementById('btn-victory-close'));
 
-    // Staggered dramatic reveal: 3rd -> 2nd -> 1st
     clearVictoryTimers();
     const revealOrder = [
       { place: 3, delay: 250 },
@@ -1870,7 +3047,6 @@
       state.victoryTimers.push(t);
     }
 
-    // If only 1 player, reveal immediately with fanfare
     if (lb.length === 1 && colByPlace[1]) {
       clearVictoryTimers();
       state.victoryTimers.push(
@@ -1912,7 +3088,6 @@
     ensureFocus();
   }
 
-  // Lightweight 60 FPS Canvas Confetti
   let confettiPieces = [];
   function burstConfetti() {
     const canvas = document.getElementById('confetti-canvas');
@@ -1959,9 +3134,7 @@
     let frame = 0;
     function loop() {
       frame++;
-      if (frame % 180 === 0 && confettiPieces.length < 240) {
-        burstConfetti();
-      }
+      if (frame % 180 === 0 && confettiPieces.length < 240) burstConfetti();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (let i = confettiPieces.length - 1; i >= 0; i--) {
         const p = confettiPieces[i];
@@ -1999,6 +3172,12 @@
   // ============================================================
   function connectSSE() {
     const ssePill = document.getElementById('sse-status');
+    if (STANDALONE) {
+      ssePill.textContent = '📦 OFFLINE STANDALONE';
+      ssePill.classList.add('live');
+      return;
+    }
+
     try {
       const es = new EventSource('/api/stream');
       es.onopen = () => {
@@ -2038,7 +3217,6 @@
       ssePill.textContent = '● POLLING';
     }
 
-    // Lightweight 15s fallback poll
     setInterval(() => {
       if (!isGameActivelyPlaying()) {
         refreshAll(state.viewingEventId).catch(() => {});
@@ -2078,21 +3256,153 @@
   function bindUI() {
     document.getElementById('btn-start-tournament').addEventListener('click', openTournamentModal);
     document.getElementById('btn-events').addEventListener('click', openEventsModal);
-    document.getElementById('btn-add-player').addEventListener('click', () => openPlayerModal(false));
+    document.getElementById('btn-add-player').addEventListener('click', () => openPlayerModal(false, null));
+    document.getElementById('btn-manage-players').addEventListener('click', openManagePlayersModal);
+    document.getElementById('btn-manage-add-player').addEventListener('click', () => {
+      state.returnToManageAfterPlayer = true;
+      openPlayerModal(false, null);
+    });
     document.getElementById('btn-finish-event').addEventListener('click', openVictoryScreen);
     document.getElementById('btn-key-config').addEventListener('click', openKeyConfigOverlay);
 
-    // Tournament Banner & Modal
-    document.getElementById('btn-tb-play').addEventListener('click', launchNextTournamentMatch);
-    document.getElementById('btn-tb-skip').addEventListener('click', skipTournamentMatch);
-    document.getElementById('btn-tb-stop').addEventListener('click', stopTournament);
+    // Copy Upload URL button + easy click-to-select on URL text
+    const copyUrlBtn = document.getElementById('btn-copy-upload-url');
+    if (copyUrlBtn) {
+      let copyResetTimer = null;
+      copyUrlBtn.addEventListener('click', async () => {
+        const url = getUploadUrl();
+        let copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(url);
+            copied = true;
+          }
+        } catch {}
+        if (!copied) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch {}
+        }
+        if (copied) {
+          sfx.select();
+          copyUrlBtn.textContent = '✅ Copied!';
+          clearTimeout(copyResetTimer);
+          copyResetTimer = setTimeout(() => {
+            copyUrlBtn.textContent = '📋 Copy URL';
+          }, 2000);
+          showToast(`📋 Copied ${url}`);
+        } else {
+          showToast('Select the URL text to copy it.');
+        }
+      });
+    }
+
+    const uploadUrlEl = document.getElementById('upload-url');
+    if (uploadUrlEl) {
+      uploadUrlEl.addEventListener('dblclick', () => {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(uploadUrlEl);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch {}
+      });
+    }
+
+    // Tournament Banner & Setup Modal
+    document.getElementById('btn-tb-play').addEventListener('click', resumeAndEnterOlympics);
+    document.getElementById('btn-tb-host').addEventListener('click', () => openHostMenu('banner'));
+
     document.getElementById('btn-tourney-shuffle').addEventListener('click', () => {
       state.tourneyShuffle = !state.tourneyShuffle;
       if (state.eventPayload?.event) renderTournamentPreview(state.eventPayload.event);
     });
+    document.getElementById('btn-tourney-games-all').addEventListener('click', () => {
+      const ev = state.eventPayload?.event;
+      if (!ev) return;
+      state.tourneyGameIds = new Set(ev.games.map((g) => g.id));
+      renderTournamentPreview(ev);
+    });
+    document.getElementById('btn-tourney-games-none').addEventListener('click', () => {
+      const ev = state.eventPayload?.event;
+      if (!ev) return;
+      state.tourneyGameIds = new Set();
+      renderTournamentPreview(ev);
+    });
+    document.getElementById('btn-tourney-players-all').addEventListener('click', () => {
+      const ev = state.eventPayload?.event;
+      if (!ev) return;
+      state.tourneyPlayerIds = new Set(ev.players.map((p) => p.id));
+      renderTournamentPreview(ev);
+    });
+    document.getElementById('btn-tourney-players-none').addEventListener('click', () => {
+      const ev = state.eventPayload?.event;
+      if (!ev) return;
+      state.tourneyPlayerIds = new Set();
+      renderTournamentPreview(ev);
+    });
     document.getElementById('btn-tourney-go').addEventListener('click', confirmStartTournament);
 
-    // Admin Edit/Delete Game
+    // Selective Export Modal
+    document.getElementById('btn-export-games-all').addEventListener('click', () => {
+      if (!state.exportEvent) return;
+      state.exportGameIds = new Set(state.exportEvent.games.map((g) => g.id));
+      renderExportModal();
+    });
+    document.getElementById('btn-export-games-none').addEventListener('click', () => {
+      if (!state.exportEvent) return;
+      state.exportGameIds = new Set();
+      renderExportModal();
+    });
+    document.getElementById('btn-export-players-all').addEventListener('click', () => {
+      if (!state.exportEvent) return;
+      state.exportPlayerIds = new Set(state.exportEvent.players.map((p) => p.id));
+      renderExportModal();
+    });
+    document.getElementById('btn-export-players-none').addEventListener('click', () => {
+      if (!state.exportEvent) return;
+      state.exportPlayerIds = new Set();
+      renderExportModal();
+    });
+    document.getElementById('btn-export-toggle-scores').addEventListener('click', () => {
+      state.exportIncludeScores = !state.exportIncludeScores;
+      renderExportModal();
+    });
+    document.getElementById('btn-export-download').addEventListener('click', triggerSelectedEventExport);
+
+    // Host Meta Menu
+    document.getElementById('btn-host-resume').addEventListener('click', closeHostMenu);
+    document.getElementById('btn-host-pause').addEventListener('click', pauseTournamentForFreePlay);
+    document.getElementById('btn-host-skip').addEventListener('click', skipTournamentMatch);
+    document.getElementById('btn-host-replay').addEventListener('click', () => {
+      const run = state.running;
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      if (run) {
+        loadGameIntoIframe();
+      } else {
+        openOlympicsStage();
+      }
+    });
+    document.getElementById('btn-host-override').addEventListener('click', () => {
+      document.getElementById('modal-host-menu').classList.add('hidden');
+      openOverrideOverlay();
+    });
+    document.getElementById('btn-host-finish').addEventListener('click', finishTournamentEarly);
+    document.getElementById('btn-host-cancel').addEventListener('click', stopTournament);
+
+    // Admin Edit/Delete/Download Game
+    document.getElementById('btn-launch-download').addEventListener('click', () => {
+      if (state.selectedGame) downloadSingleGame(state.selectedGame);
+    });
     document.getElementById('btn-launch-edit').addEventListener('click', openEditGameModal);
     document.getElementById('btn-launch-delete').addEventListener('click', handleDeleteSelectedGame);
     document.querySelectorAll('[data-edit-mode]').forEach((b) => {
@@ -2104,17 +3414,25 @@
     document.getElementById('btn-edit-game-save').addEventListener('click', saveEditGame);
 
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
-      btn.addEventListener('click', handleBack);
+      btn.addEventListener('click', () => handleBack(false));
     });
 
-    // Add Player Modal
+    // Add / Edit Player Modal
     document.getElementById('btn-randomize-avatar').addEventListener('click', randomizeAvatar);
-    document.getElementById('btn-save-player').addEventListener('click', submitNewPlayer);
+    document.getElementById('btn-save-player').addEventListener('click', submitPlayerForm);
+    document.getElementById('btn-delete-player').addEventListener('click', handleDeleteEditingPlayer);
+    document.getElementById('input-custom-emoji').addEventListener('input', (e) => {
+      const val = e.target.value.trim();
+      if (val) {
+        state.pickedEmoji = val.slice(0, 8);
+        syncAvatarPreview();
+      }
+    });
 
     // Launch Modal
     document.getElementById('btn-launch-practice').addEventListener('click', () => startGameRun('practice'));
     document.getElementById('btn-launch-official').addEventListener('click', () => startGameRun('official'));
-    document.getElementById('btn-launch-add-player').addEventListener('click', () => openPlayerModal(true));
+    document.getElementById('btn-launch-add-player').addEventListener('click', () => openPlayerModal(true, null));
     document.getElementById('btn-count-1p').addEventListener('click', () => {
       state.officialPlayerCount = 1;
       renderLaunchModal();
@@ -2126,7 +3444,7 @@
       ensureFocus(document.getElementById('btn-count-2p'));
     });
 
-    // Events Modal
+    // Events Modal + Standalone Offline Reset Controls
     document.getElementById('btn-create-event').addEventListener('click', createEventFromModal);
     document.getElementById('input-power-slider').addEventListener('input', syncPowerSliderUI);
     document.querySelectorAll('#power-ticks .power-tick').forEach((btn) => {
@@ -2136,21 +3454,31 @@
       });
     });
 
+    document.getElementById('btn-standalone-clear-scores').addEventListener('click', async () => {
+      if (!STANDALONE) return;
+      STANDALONE.clearScoresForFreshPlay();
+      sfx.notify();
+      showToast('🔄 Scores cleared — ready for a fresh tournament at home!');
+      await refreshAll(state.viewingEventId);
+      closeEventsModal();
+    });
+    document.getElementById('btn-standalone-restore').addEventListener('click', async () => {
+      if (!STANDALONE) return;
+      STANDALONE.resetToOriginalSnapshot();
+      sfx.notify();
+      showToast('↺ Restored original party snapshot!');
+      await refreshAll(state.viewingEventId);
+      closeEventsModal();
+    });
+
     // Game Runner Overlays
     document.getElementById('btn-resume-game').addEventListener('click', resumeGame);
     document.getElementById('btn-abort-keys').addEventListener('click', openKeyConfigOverlay);
     document.getElementById('btn-abort-override').addEventListener('click', openOverrideOverlay);
+    document.getElementById('btn-abort-host').addEventListener('click', () => openHostMenu('abort'));
     document.getElementById('btn-abort-exit').addEventListener('click', exitGameRunner);
 
-    document.getElementById('btn-result-next').addEventListener('click', () => {
-      const ev = state.eventPayload?.event;
-      if (ev?.tournament?.status === 'finished') {
-        exitGameRunner();
-        openVictoryScreen();
-      } else {
-        launchNextTournamentMatch();
-      }
-    });
+    document.getElementById('btn-result-next').addEventListener('click', proceedAfterOlympicsResult);
     document.getElementById('btn-result-again').addEventListener('click', loadGameIntoIframe);
     document.getElementById('btn-result-override').addEventListener('click', openOverrideOverlay);
     document.getElementById('btn-result-done').addEventListener('click', exitGameRunner);
@@ -2162,6 +3490,10 @@
     document.getElementById('btn-replay-fanfare').addEventListener('click', () => {
       sfx.fanfare();
       burstConfetti();
+    });
+    document.getElementById('btn-victory-export').addEventListener('click', () => {
+      const ev = state.eventPayload?.event;
+      if (ev) exportEventPage(ev.id, ev.name);
     });
     document.getElementById('btn-victory-archive').addEventListener('click', async () => {
       if (!state.viewingEventId) return;

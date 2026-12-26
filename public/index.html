@@ -25,7 +25,7 @@
 
       <div class="header-actions" data-nav-group="header">
         <button id="btn-start-tournament" class="arcade-btn btn-magenta" data-nav>
-          <span class="btn-ico">🏁</span> Start Event
+          <span class="btn-ico">🏁</span> Start Tournament
         </button>
         <button id="btn-events" class="arcade-btn btn-secondary" data-nav>
           <span class="btn-ico">📂</span> Events
@@ -38,14 +38,26 @@
         </button>
       </div>
 
-      <a href="/upload" id="btn-add-games" class="qr-card" data-nav title="Open Add Games &amp; Starter Kit Portal">
-        <canvas id="qr-canvas" width="112" height="112"></canvas>
+      <div id="btn-add-games" class="qr-card">
+        <a href="/upload" class="qr-canvas-link" title="Open Add Games &amp; Starter Kit Portal" data-nav>
+          <canvas id="qr-canvas" width="112" height="112"></canvas>
+        </a>
         <div class="qr-info">
-          <div class="qr-label">➕ ADD GAMES</div>
-          <div id="upload-url" class="qr-url">http://localhost:8000/upload</div>
-          <div class="qr-sub">Click, scan, or visit on laptop</div>
+          <div class="qr-top-row">
+            <a href="/upload" class="qr-label" title="Open Add Games &amp; Starter Kit Portal">➕ ADD GAMES ↗</a>
+            <button id="btn-copy-upload-url" type="button" class="arcade-btn btn-secondary btn-xs qr-copy-btn" data-nav title="Copy upload URL to clipboard">
+              📋 Copy URL
+            </button>
+          </div>
+          <div id="upload-url" class="qr-url" title="Select to copy">http://localhost:8000/upload</div>
+          <div class="qr-sub">Scan, copy URL, or click QR to open</div>
         </div>
-      </a>
+      </div>
+
+      <div id="standalone-badge" class="standalone-badge hidden">
+        <div class="standalone-badge-title">📦 OFFLINE EDITION</div>
+        <div id="standalone-badge-sub" class="standalone-badge-sub">Zero-server standalone archive</div>
+      </div>
     </header>
 
     <main class="tv-main">
@@ -58,9 +70,8 @@
               <div id="tb-game-title" class="tb-game-title">Game Title</div>
             </div>
             <div class="tb-actions">
-              <button id="btn-tb-play" class="arcade-btn btn-gold" data-nav>▶ PLAY NEXT MATCH</button>
-              <button id="btn-tb-skip" class="arcade-btn btn-secondary btn-sm" data-nav>⏭ Skip</button>
-              <button id="btn-tb-stop" class="arcade-btn btn-ghost btn-sm" data-nav>✕ End</button>
+              <button id="btn-tb-play" class="arcade-btn btn-gold" data-nav>▶ RESUME TOURNAMENT</button>
+              <button id="btn-tb-host" class="arcade-btn btn-secondary btn-sm" data-nav>⚙️ Host Menu</button>
             </div>
           </div>
           <div class="tb-bottom">
@@ -92,7 +103,12 @@
         <section class="panel roster-panel">
           <div class="panel-head">
             <h2>👥 PLAYER ROSTER</h2>
-            <span id="players-count" class="pill-count">0 Players</span>
+            <div class="panel-head-right">
+              <span id="players-count" class="pill-count">0 Players</span>
+              <button id="btn-manage-players" class="arcade-btn btn-secondary btn-sm" data-nav title="Edit or remove players">
+                ✏️ Edit
+              </button>
+            </div>
           </div>
           <div id="roster-grid" class="roster-grid"></div>
         </section>
@@ -104,7 +120,7 @@
         <span><kbd>D-Pad / Arrows</kbd> Move</span>
         <span><kbd>A / Enter</kbd> Select</span>
         <span><kbd>B / Esc</kbd> Back</span>
-        <span><kbd>Select + Start</kbd> Exit Game</span>
+        <span><kbd>Select + Start</kbd> Exit / Host Menu</span>
       </div>
       <div class="status-pills">
         <button id="btn-key-config" class="arcade-btn btn-secondary btn-sm" data-nav>⌨️ Keys</button>
@@ -112,6 +128,91 @@
         <span id="sse-status" class="status-pill live">● LIVE SYNC</span>
       </div>
     </footer>
+  </div>
+
+  <!-- FULLSCREEN GUIDED OLYMPICS STAGE (WHO'S UP NEXT + CONTROLLER READY CHECK) -->
+  <div id="olympics-stage" class="olympics-stage hidden" role="dialog" aria-modal="true">
+    <div class="olympics-topbar">
+      <div class="olympics-progress-wrap">
+        <div id="oly-eyebrow" class="olympics-eyebrow">🏁 SLOPATHLON TOURNAMENT · MATCH 1 OF 12</div>
+        <div class="olympics-progress-track">
+          <div id="oly-progress-fill" class="olympics-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+      <div class="olympics-host-hint">Host Menu: <kbd>Esc</kbd> or <kbd>Select+Start</kbd></div>
+    </div>
+
+    <div class="olympics-center">
+      <div class="olympics-game-banner">
+        <div id="oly-game-eyebrow" class="olympics-game-eyebrow">NEXT EVENT</div>
+        <h1 id="oly-game-title" class="olympics-game-title">Game Title</h1>
+        <div id="oly-game-meta" class="olympics-game-meta">by Author · 2P</div>
+      </div>
+
+      <div id="oly-instruction" class="olympics-instruction">
+        GRAB THE CONTROLLERS &amp; PRESS <strong>A</strong> TO CONFIRM YOU'RE READY!
+      </div>
+
+      <div id="oly-ready-cards" class="olympics-ready-cards"></div>
+
+      <div id="oly-launch-banner" class="olympics-launch-banner hidden">
+        🚀 ALL PLAYERS READY — STARTING MATCH!
+      </div>
+    </div>
+
+    <div class="olympics-bottombar">
+      <div class="olympics-ondeck">
+        <span class="olympics-ondeck-label">ON DECK NEXT:</span>
+        <span id="oly-ondeck-text" class="olympics-ondeck-text">...</span>
+      </div>
+      <div id="oly-mini-lb" class="olympics-mini-lb"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: HOST META MENU (Esc / Select+Start during Olympics) -->
+  <div id="modal-host-menu" class="modal-backdrop hidden" role="dialog" aria-modal="true" style="z-index: 88;">
+    <div class="modal-card modal-host-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">HOST CONTROLS · TOURNAMENT META MENU</div>
+          <h2 class="modal-title">⚙️ TOURNAMENT HOST MENU</h2>
+        </div>
+        <button id="btn-host-resume" class="arcade-btn btn-cyan btn-sm" data-nav>▶ Resume Tournament</button>
+      </div>
+
+      <div class="host-action-grid">
+        <button id="btn-host-pause" class="arcade-btn btn-gold" data-nav>
+          🕹️ Pause for Free Play
+        </button>
+        <button id="btn-host-skip" class="arcade-btn btn-secondary" data-nav>
+          ⏭ Skip Current Match
+        </button>
+        <button id="btn-host-replay" class="arcade-btn btn-secondary hidden" data-nav>
+          🔄 Replay Current Match
+        </button>
+        <button id="btn-host-override" class="arcade-btn btn-secondary hidden" data-nav>
+          ⚖️ Judge's Override
+        </button>
+        <button id="btn-host-finish" class="arcade-btn btn-magenta" data-nav>
+          🏆 Finish &amp; Crown Now
+        </button>
+        <button id="btn-host-cancel" class="arcade-btn btn-danger" data-nav>
+          🗑️ Reset Tournament
+        </button>
+      </div>
+
+      <p class="host-pause-note">
+        <strong>Pause for Free Play</strong> saves your tournament progress and returns to the Arcade Cabinet — kids can play any game freely, and you can resume right where you left off later!
+      </p>
+
+      <div class="host-queue-section">
+        <div class="host-queue-head">
+          <h3>📋 MATCH QUEUE</h3>
+          <span id="host-queue-count" class="pill-count">0 / 0 done</span>
+        </div>
+        <div id="host-queue-list" class="host-queue-list"></div>
+      </div>
+    </div>
   </div>
 
   <!-- MODAL: GAME LAUNCH (Practice vs Official) -->
@@ -123,6 +224,7 @@
           <h2 id="launch-title" class="modal-title">Game Title</h2>
         </div>
         <div class="modal-head-actions">
+          <button id="btn-launch-download" class="arcade-btn btn-cyan btn-sm" data-nav title="Download standalone .html game (works offline)">⬇️ Download</button>
           <button id="btn-launch-edit" class="arcade-btn btn-secondary btn-sm" data-nav>✏️ Edit</button>
           <button id="btn-launch-delete" class="arcade-btn btn-danger btn-sm" data-nav>🗑️ Delete</button>
           <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
@@ -185,12 +287,32 @@
     </div>
   </div>
 
-  <!-- MODAL: ADD PLAYER (Quick Avatar Picker) -->
+  <!-- MODAL: MANAGE PLAYERS (Edit / Remove Players Easily) -->
+  <div id="modal-manage-players" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-player-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">PLAYER ROSTER MANAGER</div>
+          <h2 class="modal-title">👥 MANAGE PLAYERS</h2>
+        </div>
+        <div class="modal-head-actions">
+          <button id="btn-manage-add-player" class="arcade-btn btn-cyan btn-sm" data-nav>➕ Add Player</button>
+          <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+        </div>
+      </div>
+      <div id="manage-players-list" class="manage-players-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD / EDIT PLAYER (Expanded Categorized Avatar Picker) -->
   <div id="modal-player" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-player-card">
       <div class="modal-header">
-        <h2 class="modal-title">➕ JOIN AS PLAYER</h2>
-        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+        <h2 id="modal-player-title" class="modal-title">➕ JOIN AS PLAYER</h2>
+        <div class="modal-head-actions">
+          <button id="btn-delete-player" class="arcade-btn btn-danger btn-sm hidden" type="button" data-nav>🗑️ Remove Player</button>
+          <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+        </div>
       </div>
 
       <div class="player-form">
@@ -203,6 +325,7 @@
               <button id="btn-randomize-avatar" class="arcade-btn btn-magenta btn-sm" type="button" data-nav>
                 🎲 Randomize
               </button>
+              <input id="input-custom-emoji" class="tv-input tv-input-emoji" type="text" maxlength="8" autocomplete="off" placeholder="Or type emoji" title="Type or paste any custom emoji" data-nav />
               <button id="btn-save-player" class="arcade-btn btn-gold btn-sm" type="button" data-nav>
                 ✅ Join Event
               </button>
@@ -211,7 +334,10 @@
         </div>
 
         <div class="picker-block">
-          <label>PICK AVATAR</label>
+          <div class="picker-head-row">
+            <label>PICK AVATAR</label>
+            <div id="emoji-cats" class="emoji-cats"></div>
+          </div>
           <div id="emoji-grid" class="emoji-grid"></div>
         </div>
 
@@ -231,7 +357,7 @@
         <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
       </div>
 
-      <div class="new-event-card">
+      <div id="new-event-card" class="new-event-card">
         <div class="new-event-top">
           <input id="input-new-event" class="tv-input" type="text" maxlength="48" autocomplete="off" placeholder="New event name (e.g. Christmas 2026)" data-nav />
           <button id="btn-create-event" class="arcade-btn btn-cyan" data-nav>➕ Create Event</button>
@@ -273,25 +399,107 @@
         </div>
       </div>
 
+      <div id="standalone-events-box" class="new-event-card hidden">
+        <div class="modal-eyebrow">OFFLINE STANDALONE ARCHIVE</div>
+        <p class="overlay-sub" style="text-align:left;margin-top:0;font-size:17px;">
+          This page contains all games, players, and scores bundled offline. Any new scores or tournament runs you play here are saved in this browser.
+        </p>
+        <div class="quick-row" style="flex-wrap:wrap">
+          <button id="btn-standalone-clear-scores" class="arcade-btn btn-gold btn-sm" data-nav>🔄 Clear Scores (Fresh Replay at Home)</button>
+          <button id="btn-standalone-restore" class="arcade-btn btn-secondary btn-sm" data-nav>↺ Restore Original Party Snapshot</button>
+        </div>
+      </div>
+
       <div id="events-list" class="events-list"></div>
     </div>
   </div>
 
   <!-- MODAL: START TOURNAMENT -->
   <div id="modal-tournament" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-player-card">
+    <div class="modal-card modal-events-card">
       <div class="modal-header">
         <div>
-          <div class="modal-eyebrow">GUIDED SLOPATHLON RUN</div>
+          <div class="modal-eyebrow">GUIDED FULL-SCREEN TOURNAMENT MODE</div>
           <h2 class="modal-title">🏁 START TOURNAMENT</h2>
         </div>
         <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
       </div>
-      <p id="tourney-summary" class="overlay-sub" style="text-align:left;margin-top:0;margin-bottom:16px;"></p>
+
+      <p id="tourney-summary" class="overlay-sub" style="text-align:left;margin-top:0;margin-bottom:14px;"></p>
+
+      <div class="tourney-setup-grid">
+        <div class="tourney-filter-box">
+          <div class="tourney-filter-head">
+            <label>INCLUDE GAMES</label>
+            <div class="tourney-mini-btns">
+              <button id="btn-tourney-games-all" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>All</button>
+              <button id="btn-tourney-games-none" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>None</button>
+            </div>
+          </div>
+          <div id="tourney-games-picker" class="tourney-chips"></div>
+        </div>
+
+        <div class="tourney-filter-box">
+          <div class="tourney-filter-head">
+            <label>INCLUDE PLAYERS</label>
+            <div class="tourney-mini-btns">
+              <button id="btn-tourney-players-all" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>All</button>
+              <button id="btn-tourney-players-none" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>None</button>
+            </div>
+          </div>
+          <div id="tourney-players-picker" class="tourney-chips"></div>
+        </div>
+      </div>
+
       <div id="tourney-preview" class="tourney-preview"></div>
+
       <div class="tourney-modal-actions">
         <button id="btn-tourney-shuffle" class="arcade-btn btn-secondary" data-nav>🔀 Order: Listed</button>
-        <button id="btn-tourney-go" class="arcade-btn btn-gold btn-lg" data-nav>🚀 START ALL GAMES!</button>
+        <button id="btn-tourney-go" class="arcade-btn btn-gold btn-lg" data-nav>🚀 LAUNCH TOURNAMENT!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXPORT OFFLINE TOURNAMENT (Selective Games & Players) -->
+  <div id="modal-export" class="modal-backdrop hidden" role="dialog" aria-modal="true" style="z-index: 86;">
+    <div class="modal-card modal-events-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">STANDALONE ZERO-SERVER HTML EXPORT</div>
+          <h2 id="export-modal-title" class="modal-title">📦 EXPORT OFFLINE TOURNAMENT</h2>
+        </div>
+        <button class="arcade-btn btn-ghost btn-sm" data-close-modal data-nav>✕ Close</button>
+      </div>
+
+      <p id="export-summary" class="overlay-sub" style="text-align:left;margin-top:0;margin-bottom:14px;"></p>
+
+      <div class="tourney-setup-grid">
+        <div class="tourney-filter-box">
+          <div class="tourney-filter-head">
+            <label>GAMES TO EXPORT</label>
+            <div class="tourney-mini-btns">
+              <button id="btn-export-games-all" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>Select All</button>
+              <button id="btn-export-games-none" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>Deselect All</button>
+            </div>
+          </div>
+          <div id="export-games-picker" class="tourney-chips"></div>
+        </div>
+
+        <div class="tourney-filter-box">
+          <div class="tourney-filter-head">
+            <label>PLAYERS TO EXPORT</label>
+            <div class="tourney-mini-btns">
+              <button id="btn-export-players-all" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>Select All</button>
+              <button id="btn-export-players-none" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>Deselect All</button>
+            </div>
+          </div>
+          <div id="export-players-picker" class="tourney-chips"></div>
+        </div>
+      </div>
+
+      <div class="tourney-modal-actions">
+        <button id="btn-export-toggle-scores" type="button" class="arcade-btn btn-secondary" data-nav>✅ Include Scores &amp; Leaderboard</button>
+        <button id="btn-export-download" type="button" class="arcade-btn btn-gold btn-lg" data-nav>📦 Download Offline .html</button>
       </div>
     </div>
   </div>
@@ -336,7 +544,7 @@
 
   <!-- FULLSCREEN GAME RUNNER -->
   <div id="game-runner" class="game-runner hidden">
-    <iframe id="game-frame" class="game-frame" title="Running Slopathlon Game" allow="gamepad; autoplay"></iframe>
+    <iframe id="game-frame" class="game-frame" title="Running Slopathlon Game" allow="gamepad *; autoplay *"></iframe>
     <div id="runner-hud" class="runner-hud">
       <span id="runner-hud-label">PRACTICE</span>
       <span class="runner-hud-sep">·</span>
@@ -353,6 +561,7 @@
           <button id="btn-resume-game" class="arcade-btn btn-cyan btn-lg" data-nav>▶ Resume Game</button>
           <button id="btn-abort-keys" class="arcade-btn btn-secondary btn-lg" data-nav>⌨️ Configure Keys</button>
           <button id="btn-abort-override" class="arcade-btn btn-gold btn-lg hidden" data-nav>⚖️ Judge's Override</button>
+          <button id="btn-abort-host" class="arcade-btn btn-magenta btn-lg hidden" data-nav>⚙️ Host / Tournament Menu</button>
           <button id="btn-abort-exit" class="arcade-btn btn-danger btn-lg" data-nav>⏹ Exit to Launcher</button>
         </div>
       </div>
@@ -365,8 +574,18 @@
         <h2 id="result-game-title" class="modal-title">Game Title</h2>
         <div id="result-summary" class="result-summary"></div>
         <div id="result-scores" class="result-scores"></div>
+
+        <!-- Auto-advance bar shown during guided Olympics mode -->
+        <div id="result-auto-wrap" class="result-auto-wrap hidden">
+          <div id="result-auto-label" class="result-auto-label">Next match in 6s...</div>
+          <div class="result-auto-track">
+            <div id="result-auto-fill" class="result-auto-fill"></div>
+          </div>
+          <div class="result-host-hint">Host Menu (Override / Replay / Pause): <kbd>Esc</kbd> or <kbd>Select+Start</kbd></div>
+        </div>
+
         <div class="overlay-actions">
-          <button id="btn-result-next" class="arcade-btn btn-gold btn-lg hidden" data-nav>▶ Next Match</button>
+          <button id="btn-result-next" class="arcade-btn btn-gold btn-lg hidden" data-nav>▶ Continue Now</button>
           <button id="btn-result-again" class="arcade-btn btn-cyan btn-lg" data-nav>🔁 Play Again</button>
           <button id="btn-result-override" class="arcade-btn btn-secondary btn-lg hidden" data-nav>⚖️ Judge's Override</button>
           <button id="btn-result-done" class="arcade-btn btn-ghost btn-lg" data-nav>🏠 Back to Launcher</button>
@@ -406,7 +625,8 @@
 
       <div class="victory-actions">
         <button id="btn-replay-fanfare" class="arcade-btn btn-magenta btn-lg" data-nav>🎵 Replay Fanfare</button>
-        <button id="btn-victory-archive" class="arcade-btn btn-cyan btn-lg" data-nav>📦 Archive Event</button>
+        <button id="btn-victory-export" class="arcade-btn btn-cyan btn-lg" data-nav>📦 Export Offline Page</button>
+        <button id="btn-victory-archive" class="arcade-btn btn-secondary btn-lg" data-nav>📥 Archive Event</button>
         <button id="btn-victory-close" class="arcade-btn btn-gold btn-lg" data-nav>🏠 Back to Launcher</button>
       </div>
     </div>
