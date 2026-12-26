@@ -128,11 +128,30 @@ Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary
             </div>
 
             <div class="field">
-              <label>Player Mode *</label>
-              <div class="mode-pills" id="mode-pills">
-                <button type="button" class="mode-pill" data-mode="1P">1P Only</button>
-                <button type="button" class="mode-pill" data-mode="2P">2P Only</button>
+              <label>Supported Parallel Players <span class="opt-tag">auto-detected from &lt;meta name="slop:players"&gt;</span></label>
+              <div class="mode-pills mode-pills-6" id="mode-pills">
+                <button type="button" class="mode-pill" data-mode="1P">1P</button>
+                <button type="button" class="mode-pill" data-mode="2P">2P</button>
                 <button type="button" class="mode-pill active" data-mode="1-2P">1–2P</button>
+                <button type="button" class="mode-pill" data-mode="1-4P">1–4P</button>
+                <button type="button" class="mode-pill" data-mode="2-4P">2–4P</button>
+                <button type="button" class="mode-pill" data-mode="1-8P">1–8P</button>
+              </div>
+              <div class="range-select-row">
+                <label class="range-inline">
+                  <span>Min</span>
+                  <select id="game-min-players" class="input input-compact">
+                    <option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                    <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+                  </select>
+                </label>
+                <label class="range-inline">
+                  <span>Max</span>
+                  <select id="game-max-players" class="input input-compact">
+                    <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+                    <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+                  </select>
+                </label>
               </div>
             </div>
 

@@ -1,0 +1,257 @@
+name: Build & Release Standalone Apps
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'README.md'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to create or update (leave empty for rolling "latest")'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            target: x86_64-pc-windows-msvc
+            bin: slopathlon-windows-x64.exe
+            archive: slopathlon-windows-x64.exe
+            format: raw
+          - name: windows-arm64
+            target: aarch64-pc-windows-msvc
+            bin: slopathlon-windows-arm64.exe
+            archive: slopathlon-windows-arm64.exe
+            format: raw
+          - name: macos-arm64
+            target: aarch64-apple-darwin
+            bin: slopathlon
+            archive: slopathlon-macos-arm64.zip
+            format: zip
+          - name: macos-x64
+            target: x86_64-apple-darwin
+            bin: slopathlon
+            archive: slopathlon-macos-x64.zip
+            format: zip
+          - name: linux-x64
+            target: x86_64-unknown-linux-gnu
+            bin: slopathlon
+            archive: slopathlon-linux-x64.tar.gz
+            format: tar.gz
+          - name: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            bin: slopathlon
+            archive: slopathlon-linux-arm64.tar.gz
+            format: tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Type-check server
+        run: deno check server.ts
+
+      - name: Compile standalone binary (${{ matrix.target }})
+        run: |
+          mkdir -p build out
+          deno compile \
+            --target "${{ matrix.target }}" \
+            --allow-net \
+            --allow-read \
+            --allow-write \
+            --allow-sys \
+            --allow-env \
+            --allow-run \
+            --include public \
+            --include starter-kit \
+            --include demo-games \
+            --output "build/${{ matrix.bin }}" \
+            server.ts
+
+      - name: Smoke-test Linux x64 standalone binary
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          set -euo pipefail
+          chmod +x "build/${{ matrix.bin }}"
+          SMOKE_DIR="$(mktemp -d)"
+          cp "build/${{ matrix.bin }}" "$SMOKE_DIR/slopathlon"
+
+          # Verify --help works without creating a data directory
+          "$SMOKE_DIR/slopathlon" --help
+          test ! -d "$SMOKE_DIR/data"
+
+          # Start standalone binary from isolated directory (proves embedded assets work)
+          (cd "$SMOKE_DIR" && exec env NO_BROWSER=1 ./slopathlon --port 18765) &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18765/api/info >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          curl -fsS http://127.0.0.1:18765/ | grep -qi "slopathlon"
+          curl -fsS http://127.0.0.1:18765/upload | grep -qi "slopathlon"
+          curl -fsS http://127.0.0.1:18765/slop-sdk.js | grep -q "Slop"
+          curl -fsS http://127.0.0.1:18765/api/events | grep -q "test-slopathlon"
+          curl -fsS http://127.0.0.1:18765/api/starter-kit.zip -o "$SMOKE_DIR/kit.zip"
+          test -s "$SMOKE_DIR/kit.zip"
+          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/demo-dodge.html"
+          echo "Smoke test passed!"
+
+      - name: Package release asset
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.format }}" = "raw" ]; then
+            cp "build/${{ matrix.bin }}" "out/${{ matrix.archive }}"
+          elif [ "${{ matrix.format }}" = "zip" ]; then
+            chmod +x "build/${{ matrix.bin }}"
+            (cd build && zip -q "../out/${{ matrix.archive }}" "${{ matrix.bin }}")
+          elif [ "${{ matrix.format }}" = "tar.gz" ]; then
+            chmod +x "build/${{ matrix.bin }}"
+            tar -czf "out/${{ matrix.archive }}" -C build "${{ matrix.bin }}"
+          fi
+          ls -lh "out/${{ matrix.archive }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.name }}
+          path: out/${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine release metadata and notes
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="latest"
+          fi
+
+          if [ "$TAG" = "latest" ]; then
+            TITLE="Slopathlon (Latest Build)"
+            IS_ROLLING="true"
+          else
+            TITLE="Slopathlon ${TAG}"
+            IS_ROLLING="false"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "is_rolling=${IS_ROLLING}" >> "$GITHUB_OUTPUT"
+
+          cat > release-notes.md <<'EOF'
+          ## 🕹️ Standalone Downloads (No Deno or Setup Required)
+
+          Download the version for your computer, run it, and Slopathlon will automatically open in your browser at `http://localhost:8000/`.
+
+          | Platform | Architecture | Download |
+          | --- | --- | --- |
+          | **Windows** | 64-bit (Intel / AMD) | `slopathlon-windows-x64.exe` |
+          | **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `slopathlon-windows-arm64.exe` |
+          | **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `slopathlon-macos-arm64.zip` |
+          | **macOS** | Intel | `slopathlon-macos-x64.zip` |
+          | **Linux** | 64-bit (x86_64) | `slopathlon-linux-x64.tar.gz` |
+          | **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `slopathlon-linux-arm64.tar.gz` |
+
+          ### Quick Start
+          - **Windows:** Double-click `slopathlon-windows-x64.exe` (if SmartScreen appears, click **More info → Run anyway**). Allow Private Network firewall access so guests on Wi-Fi can upload games.
+          - **macOS:** Double-click the `.zip` to extract, then double-click `slopathlon`. On first run, macOS Gatekeeper may ask for confirmation — go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./slopathlon` in Terminal).
+          - **Linux / Raspberry Pi:** Extract and run:
+            ```bash
+            tar -xzf slopathlon-linux-arm64.tar.gz
+            ./slopathlon
+            ```
+
+          ### CLI Options
+          `--port 8080` · `--data-dir ./my-data` · `--no-browser` · `--help`
+
+          ---
+          EOF
+          echo "Built automatically from commit \`${SHORT_SHA}\`. Checksums are in \`SHA256SUMS.txt\`." >> release-notes.md
+
+      - name: Update rolling tag when building from main
+        if: steps.meta.outputs.is_rolling == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin refs/tags/latest
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA"
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA"
+          fi

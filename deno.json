@@ -1,6 +1,7 @@
 {
   "tasks": {
-    "start": "deno run --allow-net --allow-read --allow-write --allow-sys server.ts",
-    "dev": "deno run --watch=server.ts --allow-net --allow-read --allow-write --allow-sys server.ts"
+    "start": "deno run --allow-net --allow-read --allow-write --allow-sys --allow-env server.ts",
+    "dev": "deno run --watch=server.ts --allow-net --allow-read --allow-write --allow-sys --allow-env server.ts",
+    "compile": "deno compile --allow-net --allow-read --allow-write --allow-sys --allow-env --allow-run --include public --include starter-kit --include demo-games --output dist/slopathlon server.ts"
   }
 }

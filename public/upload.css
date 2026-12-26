@@ -202,7 +202,37 @@ body {
 .mode-pills {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 8px;
+}
+
+.mode-pills-6 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+@media (max-width: 560px) {
+  .mode-pills-6 { grid-template-columns: repeat(3, 1fr); }
+}
+
+.range-select-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.range-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.input-compact {
+  width: 72px;
+  padding: 6px 10px;
+  font-size: 14px;
 }
 
 .mode-pill {

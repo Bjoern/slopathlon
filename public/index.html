@@ -250,20 +250,9 @@
                 </div>
 
                 <div id="official-controls">
-                  <div id="player-count-toggle" class="seg-toggle hidden">
-                    <button id="btn-count-1p" class="arcade-btn btn-sm btn-secondary" data-nav>1 Player</button>
-                    <button id="btn-count-2p" class="arcade-btn btn-sm btn-secondary" data-nav>2 Players</button>
-                  </div>
+                  <div id="player-count-toggle" class="seg-toggle hidden"></div>
 
-                  <div class="picker-slot">
-                    <label>PLAYER 1 (Gamepad 1 / WASD)</label>
-                    <div id="picker-p1" class="player-chips"></div>
-                  </div>
-
-                  <div id="slot-p2" class="picker-slot hidden">
-                    <label>PLAYER 2 (Gamepad 2 / Arrows)</label>
-                    <div id="picker-p2" class="player-chips"></div>
-                  </div>
+                  <div id="official-player-slots" class="official-player-slots"></div>
 
                   <div class="official-actions">
                     <button id="btn-launch-official" class="arcade-btn btn-gold btn-lg" data-nav>
@@ -358,8 +347,12 @@
       </div>
 
       <div id="new-event-card" class="new-event-card">
+        <div id="event-form-banner" class="event-form-banner hidden">
+          <span id="event-form-banner-text">✏️ EDITING EVENT</span>
+          <button id="btn-cancel-event-edit" type="button" class="arcade-btn btn-ghost btn-xs" data-nav>✕ Cancel Edit</button>
+        </div>
         <div class="new-event-top">
-          <input id="input-new-event" class="tv-input" type="text" maxlength="48" autocomplete="off" placeholder="New event name (e.g. Christmas 2026)" data-nav />
+          <input id="input-new-event" class="tv-input" type="text" maxlength="64" autocomplete="off" placeholder="New event name (e.g. Christmas 2026)" data-nav />
           <button id="btn-create-event" class="arcade-btn btn-cyan" data-nav>➕ Create Event</button>
         </div>
 
@@ -383,7 +376,32 @@
           </div>
 
           <div class="theme-block">
-            <label for="input-event-style">VISUAL STYLE (OPTIONAL)</label>
+            <div class="event-limits-row">
+              <div class="event-limit-col">
+                <label for="input-max-duration">MAX MATCH LENGTH</label>
+                <select id="input-max-duration" class="tv-input tv-input-sm" data-nav>
+                  <option value="45">⚡ 45 sec (Blitz)</option>
+                  <option value="60">⏱️ 60 sec (1 min)</option>
+                  <option value="90">⏱️ 90 sec (1:30)</option>
+                  <option value="120" selected>⏱️ 120 sec (2 min · Default)</option>
+                  <option value="180">⏱️ 180 sec (3 min)</option>
+                  <option value="300">⏱️ 300 sec (5 min)</option>
+                </select>
+              </div>
+              <div class="event-limit-col">
+                <label for="input-max-parallel">MAX CONTROLLERS / PARALLEL</label>
+                <select id="input-max-parallel" class="tv-input tv-input-sm" data-nav>
+                  <option value="1">1 Player</option>
+                  <option value="2" selected>2 Players (Default)</option>
+                  <option value="3">3 Players</option>
+                  <option value="4">4 Players</option>
+                  <option value="6">6 Players</option>
+                  <option value="8">8 Players</option>
+                </select>
+              </div>
+            </div>
+
+            <label for="input-event-style" style="margin-top:4px">VISUAL STYLE (OPTIONAL)</label>
             <select id="input-event-style" class="tv-input tv-input-sm" data-nav>
               <option value="freeform">✨ Freeform / Any Style (Default)</option>
               <option value="retro-8bit">👾 Retro 8-Bit Pixel Art</option>
@@ -393,7 +411,7 @@
               <option value="dark-minimal">🌑 Dark Minimal / Geometric</option>
             </select>
 
-            <label for="input-event-theme" style="margin-top:10px">EVENT THEME / JAM PROMPT (OPTIONAL)</label>
+            <label for="input-event-theme" style="margin-top:4px">EVENT THEME / JAM PROMPT (OPTIONAL)</label>
             <input id="input-event-theme" class="tv-input tv-input-sm" type="text" maxlength="160" placeholder="e.g. Winter Chaos, Space Pirates, One-Button Games..." data-nav />
           </div>
         </div>
@@ -524,11 +542,30 @@
           <input id="edit-game-author" class="tv-input" type="text" maxlength="40" data-nav />
         </div>
         <div class="picker-block">
-          <label>PLAYER MODE</label>
-          <div class="seg-toggle" style="margin-top:8px">
-            <button id="edit-mode-1p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1P" data-nav>1P</button>
-            <button id="edit-mode-2p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="2P" data-nav>2P</button>
-            <button id="edit-mode-12p" type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1-2P" data-nav>1-2P</button>
+          <label>SUPPORTED PARALLEL PLAYERS</label>
+          <div class="seg-toggle" style="margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1P" data-nav>1P</button>
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="2P" data-nav>2P</button>
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1-2P" data-nav>1-2P</button>
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1-4P" data-nav>1-4P</button>
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="2-4P" data-nav>2-4P</button>
+            <button type="button" class="arcade-btn btn-secondary btn-sm" data-edit-mode="1-8P" data-nav>1-8P</button>
+          </div>
+          <div class="event-limits-row" style="margin-top:10px">
+            <div class="event-limit-col">
+              <label for="edit-game-minp">MIN PLAYERS</label>
+              <select id="edit-game-minp" class="tv-input tv-input-sm" data-nav>
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              </select>
+            </div>
+            <div class="event-limit-col">
+              <label for="edit-game-maxp">MAX PLAYERS</label>
+              <select id="edit-game-maxp" class="tv-input tv-input-sm" data-nav>
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              </select>
+            </div>
           </div>
         </div>
         <div class="picker-block">

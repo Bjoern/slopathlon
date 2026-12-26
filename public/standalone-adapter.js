@@ -240,6 +240,34 @@
     };
   }
 
+  function clampMaxDuration(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 120;
+    return Math.max(30, Math.min(600, Math.round(n)));
+  }
+
+  function clampMaxParallel(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 2;
+    return Math.max(1, Math.min(8, Math.round(n)));
+  }
+
+  function normalizePlayerRange(playerMode, minPlayers, maxPlayers) {
+    let minP = Number(minPlayers);
+    let maxP = Number(maxPlayers);
+    if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+      const raw = String(playerMode || '').trim().toUpperCase().replace(/[–—]/g, '-');
+      const r = raw.match(/(\d+)\s*-\s*(\d+)/);
+      const s = raw.match(/(\d+)/);
+      if (r) { minP = Number(r[1]); maxP = Number(r[2]); }
+      else if (s) { minP = Number(s[1]); maxP = Number(s[1]); }
+      else { minP = 1; maxP = 2; }
+    }
+    minP = Math.max(1, Math.min(8, Math.round(minP)));
+    maxP = Math.max(minP, Math.min(8, Math.round(maxP)));
+    return { minPlayers: minP, maxPlayers: maxP, playerMode: minP === maxP ? `${minP}P` : `${minP}-${maxP}P` };
+  }
+
   function buildTournamentMatches(ev, opts) {
     let games = ev.games.slice();
     if (Array.isArray(opts.gameIds) && opts.gameIds.length > 0) {
@@ -262,12 +290,16 @@
     const matches = [];
     if (games.length === 0 || players.length === 0) return matches;
 
+    const hostCap = clampMaxParallel(ev.settings && ev.settings.maxParallelPlayers != null ? ev.settings.maxParallelPlayers : 2);
+
     for (let gIdx = 0; gIdx < games.length; gIdx++) {
       const game = games[gIdx];
+      const range = normalizePlayerRange(game.playerMode, game.minPlayers, game.maxPlayers);
       const offset = gIdx % players.length;
       const rotated = players.slice(offset).concat(players.slice(0, offset));
+      const groupCap = Math.max(1, Math.min(range.maxPlayers, hostCap));
 
-      if (game.playerMode === '1P' || rotated.length === 1) {
+      if (groupCap === 1 || rotated.length === 1) {
         for (const p of rotated) {
           matches.push({
             id: randomId('m'),
@@ -277,29 +309,28 @@
             status: 'pending',
           });
         }
-      } else if (game.playerMode === '1-2P') {
-        for (let i = 0; i < rotated.length; i += 2) {
-          const pair = rotated[i + 1] ? [rotated[i].id, rotated[i + 1].id] : [rotated[i].id];
-          matches.push({
-            id: randomId('m'),
-            gameId: game.id,
-            gameTitle: game.title,
-            playerIds: pair,
-            status: 'pending',
-          });
+        continue;
+      }
+
+      const numHeats = Math.ceil(rotated.length / groupCap);
+      const baseSize = Math.floor(rotated.length / numHeats);
+      const extra = rotated.length % numHeats;
+      let cursor = 0;
+      for (let h = 0; h < numHeats; h++) {
+        const size = baseSize + (h < extra ? 1 : 0);
+        const heat = rotated.slice(cursor, cursor + size).map((p) => p.id);
+        cursor += size;
+        const targetMin = Math.min(range.minPlayers, groupCap, rotated.length);
+        for (let k = 0; heat.length < targetMin && k < rotated.length; k++) {
+          if (!heat.includes(rotated[k].id)) heat.push(rotated[k].id);
         }
-      } else {
-        for (let i = 0; i < rotated.length; i += 2) {
-          const pA = rotated[i].id;
-          const pB = rotated[i + 1] ? rotated[i + 1].id : rotated[0].id;
-          matches.push({
-            id: randomId('m'),
-            gameId: game.id,
-            gameTitle: game.title,
-            playerIds: [pA, pB],
-            status: 'pending',
-          });
-        }
+        matches.push({
+          id: randomId('m'),
+          gameId: game.id,
+          gameTitle: game.title,
+          playerIds: heat,
+          status: 'pending',
+        });
       }
     }
     return matches;
@@ -449,6 +480,23 @@
       );
     }
 
+    if (method === 'PUT' && (sub === '' || sub === 'settings')) {
+      if (typeof body.name === 'string' && body.name.trim()) {
+        ev.name = body.name.trim().slice(0, 64);
+      }
+      const prev = ev.settings || { powerTier: 2, stylePreset: 'freeform', maxDurationSeconds: 120, maxParallelPlayers: 2 };
+      ev.settings = {
+        powerTier: Math.max(0, Math.min(5, Math.round(Number(body.powerTier ?? prev.powerTier ?? 2)))),
+        machineNote: body.machineNote !== undefined ? String(body.machineNote || '').trim().slice(0, 160) : (prev.machineNote || ''),
+        stylePreset: typeof body.stylePreset === 'string' ? body.stylePreset : (prev.stylePreset || 'freeform'),
+        themeNote: body.themeNote !== undefined ? String(body.themeNote || '').trim().slice(0, 160) : (prev.themeNote || ''),
+        maxDurationSeconds: clampMaxDuration(body.maxDurationSeconds ?? prev.maxDurationSeconds ?? 120),
+        maxParallelPlayers: clampMaxParallel(body.maxParallelPlayers ?? prev.maxParallelPlayers ?? 2),
+      };
+      persistState();
+      return { ok: true, event: deepClone(ev) };
+    }
+
     if (method === 'POST' && sub === 'activate') {
       return { ok: true, activeEventId: ev.id };
     }
@@ -498,8 +546,9 @@
           if (tm.status !== 'pending') { cleaned.push(tm); continue; }
           const rem = tm.playerIds.filter((id) => id !== pid);
           const game = ev.games.find((g) => g.id === tm.gameId);
+          const range = game ? normalizePlayerRange(game.playerMode, game.minPlayers, game.maxPlayers) : { minPlayers: 1 };
           if (rem.length === 0) continue;
-          if (game && game.playerMode === '2P' && rem.length < 2) continue;
+          if (rem.length < range.minPlayers) continue;
           cleaned.push(Object.assign({}, tm, { playerIds: rem }));
         }
         ev.tournament.matches = cleaned;
@@ -532,8 +581,11 @@
       if (!target) throw new Error('Game not found');
       if (typeof body.title === 'string' && body.title.trim()) target.title = body.title.trim().slice(0, 64);
       if (typeof body.author === 'string' && body.author.trim()) target.author = body.author.trim().slice(0, 40);
-      if (body.playerMode === '1P' || body.playerMode === '2P' || body.playerMode === '1-2P') {
-        target.playerMode = body.playerMode;
+      if (body.playerMode || body.minPlayers !== undefined || body.maxPlayers !== undefined) {
+        const range = normalizePlayerRange(body.playerMode || target.playerMode, body.minPlayers, body.maxPlayers);
+        target.playerMode = range.playerMode;
+        target.minPlayers = range.minPlayers;
+        target.maxPlayers = range.maxPlayers;
       }
       if (typeof body.html === 'string' && body.html.trim() && bundle.gameFiles) {
         bundle.gameFiles[target.file] = body.html;

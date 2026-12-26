@@ -74,15 +74,18 @@
     // Launch Modal
     selectedGame: null,
     officialPlayerCount: 1,
-    pickedP1: null,
-    pickedP2: null,
+    pickedPlayers: [],
     deleteArmedGameId: null,
 
     // Admin Edit Game Modal
     editingGame: null,
-    editMode: '1-2P',
+    editMinP: 1,
+    editMaxP: 2,
 
-    // Guided Olympics Setup Modal
+    // Events Create / Edit Form
+    editingEventId: null,
+
+    // Guided Tournament Setup Modal
     tourneyShuffle: false,
     tourneyGameIds: new Set(),
     tourneyPlayerIds: new Set(),
@@ -93,16 +96,16 @@
     exportPlayerIds: new Set(),
     exportIncludeScores: true,
 
-    // Fullscreen Guided Olympics Stage
+    // Fullscreen Guided Tournament Stage
     olympics: {
       active: false,
       matchId: null,
       playerCount: 1,
-      ready: [false, false],
+      ready: [false],
       launching: false,
       launchTimer: null,
-      prevPadA: [false, false],
-      prevPadB: [false, false],
+      prevPadA: [],
+      prevPadB: [],
     },
 
     // Host Meta Menu
@@ -473,24 +476,43 @@
 
       if (e.code === 'Space' || e.code === p1A) {
         e.preventDefault();
-        setOlympicsReady(0, true);
+        if (!state.olympics.ready[0]) {
+          setOlympicsReady(0, true);
+        } else {
+          const nextIdx = state.olympics.ready.findIndex((r, i) => i < state.olympics.playerCount && !r);
+          if (nextIdx >= 0) setOlympicsReady(nextIdx, true);
+        }
         return;
       }
       if (e.code === 'Enter' || e.code === p2A) {
         e.preventDefault();
         if (state.olympics.playerCount === 1) {
           setOlympicsReady(0, true);
-        } else {
+        } else if (!state.olympics.ready[1]) {
           setOlympicsReady(1, true);
+        } else {
+          const nextIdx = state.olympics.ready.findIndex((r, i) => i < state.olympics.playerCount && !r);
+          if (nextIdx >= 0) setOlympicsReady(nextIdx, true);
         }
+        return;
+      }
+      if (e.code === 'KeyU' && state.olympics.playerCount >= 3) {
+        e.preventDefault();
+        setOlympicsReady(2, true);
+        return;
+      }
+      if (e.code === 'Numpad0' && state.olympics.playerCount >= 4) {
+        e.preventDefault();
+        setOlympicsReady(3, true);
         return;
       }
       if (e.code === 'Backspace') {
         e.preventDefault();
-        if (state.olympics.playerCount === 2 && state.olympics.ready[1]) {
-          setOlympicsReady(1, false);
-        } else if (state.olympics.ready[0]) {
-          setOlympicsReady(0, false);
+        for (let i = state.olympics.playerCount - 1; i >= 0; i--) {
+          if (state.olympics.ready[i]) {
+            setOlympicsReady(i, false);
+            break;
+          }
         }
         return;
       }
@@ -578,7 +600,7 @@
       // Update footer indicator
       const statusEl = document.getElementById('gamepad-status');
       if (connected.length > 0) {
-        const labels = connected.slice(0, 2).map((_, idx) => `P${idx + 1}`).join(' + ');
+        const labels = connected.slice(0, 8).map((_, idx) => `P${idx + 1}`).join(' + ');
         statusEl.textContent = `🎮 ${labels} Controller Ready`;
         statusEl.classList.add('connected');
       } else {
@@ -616,12 +638,11 @@
       }
 
       if (isGameActivelyPlaying()) {
-        // Forward gamepad snapshots to embedded games (needed for file:// srcdoc standalone exports
-        // where browser permissions policy blocks direct navigator.getGamepads() inside srcdoc)
+        // Forward gamepad snapshots (up to 8 controllers) to embedded games
         if (connected.length > 0) {
           const frame = document.getElementById('game-frame');
           if (frame && frame.contentWindow) {
-            const snap = connected.slice(0, 2).map((p) => ({
+            const snap = connected.slice(0, 8).map((p) => ({
               connected: true,
               axes: p.axes ? Array.from(p.axes).slice(0, 4) : [0, 0],
               buttons: p.buttons
@@ -636,37 +657,44 @@
           }
         }
       } else if (isOlympicsReadyActive() && !document.getElementById('slop-keyconfig-overlay')) {
-        // Dedicated per-controller Ready Check handling!
+        // Dedicated per-controller Ready Check handling (1..8 controllers)
         if (!state.olympics.launching && connected.length > 0) {
-          const p0A = btnDown(connected[0], 0);
-          const p0B = btnDown(connected[0], 1);
-          const p1A = connected[1] ? btnDown(connected[1], 0) : false;
-          const p1B = connected[1] ? btnDown(connected[1], 1) : false;
+          const nextPrevA = [];
+          const nextPrevB = [];
+          for (let i = 0; i < connected.length && i < 8; i++) {
+            const a = btnDown(connected[i], 0);
+            const b = btnDown(connected[i], 1);
+            nextPrevA[i] = a;
+            nextPrevB[i] = b;
 
-          if (connected.length >= 2) {
-            if (p0A && !state.olympics.prevPadA[0]) setOlympicsReady(0, true);
-            if (p0B && !state.olympics.prevPadB[0]) setOlympicsReady(0, false);
-            if (state.olympics.playerCount === 2) {
-              if (p1A && !state.olympics.prevPadA[1]) setOlympicsReady(1, true);
-              if (p1B && !state.olympics.prevPadB[1]) setOlympicsReady(1, false);
+            if (a && !state.olympics.prevPadA[i]) {
+              if (i < state.olympics.playerCount && !state.olympics.ready[i]) {
+                setOlympicsReady(i, true);
+              } else if (connected.length < state.olympics.playerCount) {
+                const nextUnready = state.olympics.ready.findIndex(
+                  (r, idx) => idx < state.olympics.playerCount && !r
+                );
+                if (nextUnready >= 0) setOlympicsReady(nextUnready, true);
+              }
             }
-          } else {
-            // Single controller connected: pressing A confirms P1, then P2 if 2P match
-            if (p0A && !state.olympics.prevPadA[0]) {
-              if (!state.olympics.ready[0]) setOlympicsReady(0, true);
-              else if (state.olympics.playerCount === 2 && !state.olympics.ready[1]) setOlympicsReady(1, true);
-            }
-            if (p0B && !state.olympics.prevPadB[0]) {
-              if (state.olympics.playerCount === 2 && state.olympics.ready[1]) setOlympicsReady(1, false);
-              else if (state.olympics.ready[0]) setOlympicsReady(0, false);
+            if (b && !state.olympics.prevPadB[i]) {
+              if (i < state.olympics.playerCount && state.olympics.ready[i]) {
+                setOlympicsReady(i, false);
+              } else if (connected.length < state.olympics.playerCount) {
+                for (let k = state.olympics.playerCount - 1; k >= 0; k--) {
+                  if (state.olympics.ready[k]) {
+                    setOlympicsReady(k, false);
+                    break;
+                  }
+                }
+              }
             }
           }
-
-          state.olympics.prevPadA = [p0A, p1A];
-          state.olympics.prevPadB = [p0B, p1B];
+          state.olympics.prevPadA = nextPrevA;
+          state.olympics.prevPadB = nextPrevB;
         } else {
-          state.olympics.prevPadA = [false, false];
-          state.olympics.prevPadB = [false, false];
+          state.olympics.prevPadA = [];
+          state.olympics.prevPadB = [];
         }
       } else if (connected.length > 0 && !document.getElementById('slop-keyconfig-overlay')) {
         let dir = null;
@@ -1003,10 +1031,16 @@
           ? `<div class="game-leader"><span>👑 ${escapeHtml(leader.emoji)} ${escapeHtml(leader.name)}</span><span>${formatNum(leader.bestScore)}</span></div>`
           : `<div class="game-leader unplayed"><span>Unplayed</span><span>Be #1!</span></div>`;
 
+        const range = getGamePlayerRange(game);
+        const modeClass =
+          range.maxPlayers > 2
+            ? 'mode-multi'
+            : `mode-${range.playerMode}`;
+
         card.innerHTML = `
           <div class="game-card-top">
             <div class="game-title"><span class="game-drag-num" title="Drag to reorder">⋮⋮ #${idx + 1}</span> ${escapeHtml(game.title)}</div>
-            <span class="game-mode-badge mode-${game.playerMode}">${game.playerMode}</span>
+            <span class="game-mode-badge ${modeClass}">${escapeHtml(range.playerMode)}</span>
           </div>
           <div class="game-author">by ${escapeHtml(game.author)}</div>
           ${leaderHtml}
@@ -1279,31 +1313,44 @@
 
     const games = ev.games.filter((g) => state.tourneyGameIds.has(g.id));
     const players = ev.players.filter((p) => state.tourneyPlayerIds.has(p.id));
+    const hostCap = Math.max(1, Math.min(8, Number(ev.settings?.maxParallelPlayers ?? 2) || 2));
+    const maxDurSec = Math.max(30, Math.min(600, Number(ev.settings?.maxDurationSeconds ?? 120) || 120));
     const preview = [];
     games.forEach((g, gIdx) => {
       if (players.length === 0) return;
+      const range = getGamePlayerRange(g);
       const off = gIdx % players.length;
       const rot = [...players.slice(off), ...players.slice(0, off)];
-      if (g.playerMode === '1P' || rot.length === 1) {
+      const groupCap = Math.max(1, Math.min(range.maxPlayers, hostCap));
+
+      if (groupCap === 1 || rot.length === 1) {
         rot.forEach((p) => preview.push({ game: g.title, players: [p] }));
-      } else if (g.playerMode === '1-2P') {
-        for (let i = 0; i < rot.length; i += 2) {
-          preview.push({ game: g.title, players: rot[i + 1] ? [rot[i], rot[i + 1]] : [rot[i]] });
+        return;
+      }
+
+      const numHeats = Math.ceil(rot.length / groupCap);
+      const baseSize = Math.floor(rot.length / numHeats);
+      const extra = rot.length % numHeats;
+      let cursor = 0;
+      for (let h = 0; h < numHeats; h++) {
+        const size = baseSize + (h < extra ? 1 : 0);
+        const heat = rot.slice(cursor, cursor + size);
+        cursor += size;
+        const targetMin = Math.min(range.minPlayers, groupCap, rot.length);
+        for (let k = 0; heat.length < targetMin && k < rot.length; k++) {
+          if (!heat.some((x) => x.id === rot[k].id)) heat.push(rot[k]);
         }
-      } else {
-        for (let i = 0; i < rot.length; i += 2) {
-          preview.push({ game: g.title, players: [rot[i], rot[i + 1] || rot[0]] });
-        }
+        preview.push({ game: g.title, players: heat });
       }
     });
 
-    const estMins = Math.max(1, Math.round(preview.length * 2));
+    const estMins = Math.max(1, Math.round((preview.length * maxDurSec) / 60));
     const goBtn = document.getElementById('btn-tourney-go');
     goBtn.disabled = preview.length === 0;
 
     document.getElementById('tourney-summary').textContent =
       preview.length > 0
-        ? `${players.length} player${players.length === 1 ? '' : 's'} · ${games.length} game${games.length === 1 ? '' : 's'} · ${preview.length} match${preview.length === 1 ? '' : 'es'} (~${estMins} min). Each turn clearly announces who's up next and waits for controller confirmation.`
+        ? `${players.length} player${players.length === 1 ? '' : 's'} · ${games.length} game${games.length === 1 ? '' : 's'} · ${preview.length} match${preview.length === 1 ? '' : 'es'} (~${estMins} min at ${formatDurationShort(maxDurSec)}/match · up to ${hostCap}P parallel).`
         : 'Select at least 1 game and 1 player to build the tournament schedule.';
 
     const list = document.getElementById('tourney-preview');
@@ -1375,12 +1422,14 @@
     }
 
     clearTimeout(state.olympics.launchTimer);
+    const pCount = Math.max(1, Math.min(8, match.playerIds.length));
     state.olympics.active = true;
     state.olympics.matchId = match.id;
-    state.olympics.ready = [false, false];
+    state.olympics.playerCount = pCount;
+    state.olympics.ready = Array(pCount).fill(false);
     state.olympics.launching = false;
-    state.olympics.prevPadA = [true, true]; // Prevent held A from immediately confirming on open
-    state.olympics.prevPadB = [true, true];
+    state.olympics.prevPadA = Array(8).fill(true); // Prevent held A from immediately confirming on open
+    state.olympics.prevPadB = Array(8).fill(true);
 
     document.getElementById('olympics-stage').classList.remove('hidden');
     renderOlympicsStage();
@@ -1413,15 +1462,17 @@
       return;
     }
 
-    if (state.olympics.matchId !== match.id) {
-      state.olympics.matchId = match.id;
-      state.olympics.ready = [false, false];
-      state.olympics.launching = false;
-    }
-
     const game = ev.games.find((g) => g.id === match.gameId);
     const matchPlayers = match.playerIds.map((id) => getPlayerById(ev, id)).filter(Boolean);
-    state.olympics.playerCount = Math.max(1, Math.min(2, matchPlayers.length));
+    const pCount = Math.max(1, Math.min(8, matchPlayers.length));
+
+    if (state.olympics.matchId !== match.id || state.olympics.ready.length !== pCount) {
+      state.olympics.matchId = match.id;
+      state.olympics.playerCount = pCount;
+      state.olympics.ready = Array(pCount).fill(false);
+      state.olympics.launching = false;
+    }
+    state.olympics.playerCount = pCount;
 
     const doneCount = t.matches.filter((m) => m.status !== 'pending').length;
     const totalMatches = t.matches.length;
@@ -1437,24 +1488,30 @@
     document.getElementById('oly-game-eyebrow').textContent =
       `EVENT ${gameNum} OF ${uniqueGameIds.length}`;
     document.getElementById('oly-game-title').textContent = game ? game.title : match.gameTitle;
+    const durSec = Number(ev.settings?.maxDurationSeconds ?? 120) || 120;
     document.getElementById('oly-game-meta').textContent = game
-      ? `by ${game.author} · ${matchPlayers.length}P Match`
+      ? `by ${game.author} · ${matchPlayers.length}P Match · Max ${formatDurationShort(durSec)}`
       : `${matchPlayers.length}P Match`;
 
     const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
     const p1KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p1?.a || 'Space') : 'Space';
     const p2KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p2?.a || 'Enter') : 'Enter';
 
+    const namesBanner = matchPlayers
+      .slice(0, 8)
+      .map((p) => `<strong>${escapeHtml(p.name)}</strong>`)
+      .join(matchPlayers.length === 2 ? ' &amp; ' : ', ');
     document.getElementById('oly-instruction').innerHTML =
-      matchPlayers.length === 2
-        ? `<strong>${escapeHtml(matchPlayers[0].name)}</strong> &amp; <strong>${escapeHtml(matchPlayers[1].name)}</strong> — GRAB CONTROLLERS &amp; CONFIRM READY!`
-        : `<strong>${escapeHtml(matchPlayers[0]?.name || 'PLAYER 1')}</strong> — GRAB CONTROLLER 1 &amp; CONFIRM READY!`;
+      matchPlayers.length === 1
+        ? `${namesBanner || '<strong>PLAYER 1</strong>'} — GRAB CONTROLLER 1 &amp; CONFIRM READY!`
+        : `${namesBanner} — GRAB CONTROLLERS &amp; CONFIRM READY!`;
 
     const cardsEl = document.getElementById('oly-ready-cards');
     cardsEl.innerHTML = '';
+    cardsEl.classList.toggle('multi-grid', matchPlayers.length > 2);
 
-    matchPlayers.slice(0, 2).forEach((p, idx) => {
-      if (idx === 1) {
+    matchPlayers.slice(0, 8).forEach((p, idx) => {
+      if (matchPlayers.length === 2 && idx === 1) {
         const vs = document.createElement('div');
         vs.className = 'oly-vs-badge';
         vs.textContent = 'VS';
@@ -1464,12 +1521,19 @@
       const isReady = Boolean(state.olympics.ready[idx]);
       const ctrlText =
         idx === 0
-          ? `🎮 Controller 1 [A]  ·  Key [${p1KeyLabel}]`
-          : `🎮 Controller 2 [A]  ·  Key [${p2KeyLabel}]`;
+          ? `🎮 Controller 1 [A] · Key [${p1KeyLabel}]`
+          : idx === 1
+          ? `🎮 Controller 2 [A] · Key [${p2KeyLabel}]`
+          : idx === 2
+          ? `🎮 Controller 3 [A] · Key [U]`
+          : idx === 3
+          ? `🎮 Controller 4 [A] · Key [Num 0]`
+          : `🎮 Controller ${idx + 1} [A]`;
 
+      const slotClass = idx < 4 ? `slot-p${idx + 1}` : 'slot-pmulti';
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `oly-player-card slot-p${idx + 1}${isReady ? ' is-ready' : ''}`;
+      card.className = `oly-player-card ${slotClass}${isReady ? ' is-ready' : ''}`;
       card.innerHTML = `
         <div class="oly-slot-tag">PLAYER ${idx + 1} · CONTROLLER ${idx + 1}</div>
         <div class="avatar-circle oly-avatar" style="border-color:${escapeAttr(p.color)}">${escapeHtml(p.emoji)}</div>
@@ -1512,16 +1576,19 @@
 
     state.olympics.ready[slotIdx] = value;
     if (value) {
-      if (slotIdx === 0) sfx.readyP1();
+      if (slotIdx % 2 === 0) sfx.readyP1();
       else sfx.readyP2();
     } else {
       sfx.back();
     }
 
-    const allReady =
-      state.olympics.playerCount === 1
-        ? state.olympics.ready[0]
-        : state.olympics.ready[0] && state.olympics.ready[1];
+    let allReady = true;
+    for (let i = 0; i < state.olympics.playerCount; i++) {
+      if (!state.olympics.ready[i]) {
+        allReady = false;
+        break;
+      }
+    }
 
     if (allReady) {
       state.olympics.launching = true;
@@ -1815,7 +1882,9 @@
     const game = state.selectedGame;
     if (!game) return;
     state.editingGame = game;
-    state.editMode = game.playerMode || '1-2P';
+    const range = getGamePlayerRange(game);
+    state.editMinP = range.minPlayers;
+    state.editMaxP = range.maxPlayers;
     document.getElementById('edit-game-title').value = game.title;
     document.getElementById('edit-game-author').value = game.author;
     document.getElementById('edit-game-file').value = '';
@@ -1831,9 +1900,14 @@
   }
 
   function syncEditModeButtons() {
+    const label = state.editMinP === state.editMaxP ? `${state.editMinP}P` : `${state.editMinP}-${state.editMaxP}P`;
     document.querySelectorAll('[data-edit-mode]').forEach((b) => {
-      b.classList.toggle('active', b.getAttribute('data-edit-mode') === state.editMode);
+      b.classList.toggle('active', b.getAttribute('data-edit-mode') === label);
     });
+    const minSel = document.getElementById('edit-game-minp');
+    const maxSel = document.getElementById('edit-game-maxp');
+    if (minSel) minSel.value = String(state.editMinP);
+    if (maxSel) maxSel.value = String(state.editMaxP);
   }
 
   async function saveEditGame() {
@@ -1848,11 +1922,17 @@
       return;
     }
 
+    const minP = Math.max(1, Math.min(8, state.editMinP));
+    const maxP = Math.max(minP, Math.min(8, state.editMaxP));
+    const playerMode = minP === maxP ? `${minP}P` : `${minP}-${maxP}P`;
+
     try {
       const payload = {
         title,
         author: author || 'Anonymous',
-        playerMode: state.editMode,
+        playerMode,
+        minPlayers: minP,
+        maxPlayers: maxP,
       };
       if (file) {
         payload.html = await file.text();
@@ -2182,16 +2262,16 @@
   }
 
   // ============================================================
-  // Game Launch Modal (Practice vs Official)
+  // Game Launch Modal (Practice vs Official, 1..8P Dynamic Slots)
   // ============================================================
   function openLaunchModal(game) {
     state.selectedGame = game;
     state.deleteArmedGameId = null;
     document.getElementById('btn-launch-delete').textContent = '🗑️ Delete';
     const players = state.eventPayload?.event?.players || [];
-    state.officialPlayerCount = game.playerMode === '2P' ? 2 : 1;
-    state.pickedP1 = players[0]?.id || null;
-    state.pickedP2 = players[1]?.id || null;
+    const range = getGamePlayerRange(game);
+    state.officialPlayerCount = range.minPlayers;
+    state.pickedPlayers = players.slice(0, range.maxPlayers).map((p) => p.id);
 
     document.getElementById('modal-launch').classList.remove('hidden');
     renderLaunchModal();
@@ -2209,56 +2289,81 @@
     const ev = state.eventPayload?.event;
     if (!game || !ev) return;
 
+    const range = getGamePlayerRange(game);
     document.getElementById('launch-title').textContent = game.title;
-    document.getElementById('launch-meta').textContent = `BY ${game.author.toUpperCase()} · ${game.playerMode}`;
+    document.getElementById('launch-meta').textContent = `BY ${game.author.toUpperCase()} · ${range.playerMode}`;
 
     const isArchived = ev.status === 'archived';
     document.getElementById('official-archived-note').classList.toggle('hidden', !isArchived);
     document.getElementById('official-controls').classList.toggle('hidden', isArchived);
 
+    if (state.officialPlayerCount < range.minPlayers) state.officialPlayerCount = range.minPlayers;
+    if (state.officialPlayerCount > range.maxPlayers) state.officialPlayerCount = range.maxPlayers;
+
     const toggleEl = document.getElementById('player-count-toggle');
-    if (game.playerMode === '1-2P') {
+    toggleEl.innerHTML = '';
+    if (range.minPlayers < range.maxPlayers) {
       toggleEl.classList.remove('hidden');
-      document.getElementById('btn-count-1p').classList.toggle('active', state.officialPlayerCount === 1);
-      document.getElementById('btn-count-2p').classList.toggle('active', state.officialPlayerCount === 2);
+      for (let cnt = range.minPlayers; cnt <= range.maxPlayers; cnt++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `arcade-btn btn-sm btn-secondary${state.officialPlayerCount === cnt ? ' active' : ''}`;
+        btn.setAttribute('data-nav', '');
+        btn.textContent = `${cnt} Player${cnt === 1 ? '' : 's'}`;
+        btn.addEventListener('click', () => {
+          state.officialPlayerCount = cnt;
+          renderLaunchModal();
+        });
+        toggleEl.appendChild(btn);
+      }
     } else {
       toggleEl.classList.add('hidden');
-      state.officialPlayerCount = game.playerMode === '2P' ? 2 : 1;
+      state.officialPlayerCount = range.minPlayers;
     }
 
     const players = ev.players || [];
-    if (!players.some((p) => p.id === state.pickedP1)) {
-      state.pickedP1 = players[0]?.id || null;
-    }
-    if (!players.some((p) => p.id === state.pickedP2) || state.pickedP2 === state.pickedP1) {
-      state.pickedP2 = players.find((p) => p.id !== state.pickedP1)?.id || null;
-    }
-
-    renderPlayerChips('picker-p1', players, state.pickedP1, (id) => {
-      state.pickedP1 = id;
-      if (state.pickedP2 === id) {
-        state.pickedP2 = players.find((p) => p.id !== id)?.id || null;
+    // Ensure valid distinct selections for every active slot
+    const nextPicked = [];
+    for (let i = 0; i < state.officialPlayerCount; i++) {
+      const cur = state.pickedPlayers[i];
+      if (cur && players.some((p) => p.id === cur) && !nextPicked.includes(cur)) {
+        nextPicked.push(cur);
+      } else {
+        const fallback = players.find((p) => !nextPicked.includes(p.id));
+        nextPicked.push(fallback ? fallback.id : null);
       }
-      renderLaunchModal();
-    });
+    }
+    state.pickedPlayers = nextPicked;
 
-    const slot2 = document.getElementById('slot-p2');
-    slot2.classList.toggle('hidden', state.officialPlayerCount < 2);
-    if (state.officialPlayerCount === 2) {
-      renderPlayerChips('picker-p2', players, state.pickedP2, (id) => {
-        state.pickedP2 = id;
-        if (state.pickedP1 === id) {
-          state.pickedP1 = players.find((p) => p.id !== id)?.id || null;
+    const slotsEl = document.getElementById('official-player-slots');
+    slotsEl.innerHTML = '';
+    const slotHints = [
+      'Gamepad 1 / WASD',
+      'Gamepad 2 / Arrows',
+      'Gamepad 3 / IJKL',
+      'Gamepad 4 / Numpad',
+    ];
+    for (let i = 0; i < state.officialPlayerCount; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'picker-slot';
+      const hint = slotHints[i] || `Gamepad ${i + 1}`;
+      slot.innerHTML = `<label>PLAYER ${i + 1} (${hint})</label><div class="player-chips"></div>`;
+      const chipsWrap = slot.querySelector('.player-chips');
+      renderPlayerChipsEl(chipsWrap, players, state.pickedPlayers[i], (id) => {
+        const prevSlot = state.pickedPlayers.indexOf(id);
+        const oldVal = state.pickedPlayers[i];
+        state.pickedPlayers[i] = id;
+        if (prevSlot >= 0 && prevSlot !== i) {
+          state.pickedPlayers[prevSlot] = oldVal;
         }
         renderLaunchModal();
       });
+      slotsEl.appendChild(slot);
     }
 
     const launchBtn = document.getElementById('btn-launch-official');
-    const enoughPlayers =
-      state.officialPlayerCount === 1
-        ? Boolean(state.pickedP1)
-        : Boolean(state.pickedP1 && state.pickedP2 && state.pickedP1 !== state.pickedP2);
+    const uniqueCount = new Set(state.pickedPlayers.filter(Boolean)).size;
+    const enoughPlayers = uniqueCount === state.officialPlayerCount && state.officialPlayerCount >= 1;
     launchBtn.disabled = isArchived || !enoughPlayers;
 
     // Mini High Scores for this game
@@ -2280,8 +2385,7 @@
     }
   }
 
-  function renderPlayerChips(containerId, players, selectedId, onPick) {
-    const el = document.getElementById(containerId);
+  function renderPlayerChipsEl(el, players, selectedId, onPick) {
     el.innerHTML = '';
     if (players.length === 0) {
       el.innerHTML = `<span style="color:var(--muted);font-size:15px;">No players yet — click Add Player below.</span>`;
@@ -2311,19 +2415,14 @@
 
     const selectedPlayers = [];
     if (mode === 'official') {
-      const p1 = ev.players.find((p) => p.id === state.pickedP1);
-      if (!p1) {
-        showToast('Pick Player 1 first!');
-        return;
-      }
-      selectedPlayers.push(p1);
-      if (state.officialPlayerCount === 2) {
-        const p2 = ev.players.find((p) => p.id === state.pickedP2);
-        if (!p2 || p2.id === p1.id) {
-          showToast('Pick two different players for 2P Official Run!');
+      for (let i = 0; i < state.officialPlayerCount; i++) {
+        const pid = state.pickedPlayers[i];
+        const pl = ev.players.find((p) => p.id === pid);
+        if (!pl || selectedPlayers.some((x) => x.id === pl.id)) {
+          showToast(`Pick ${state.officialPlayerCount} distinct players for this Official Run!`);
           return;
         }
-        selectedPlayers.push(p2);
+        selectedPlayers.push(pl);
       }
     }
 
@@ -2373,20 +2472,27 @@
 
     runner.classList.remove('hidden');
 
+    const ev = state.eventPayload?.event;
+    const maxDuration = Math.max(30, Math.min(600, Number(ev?.settings?.maxDurationSeconds ?? 120) || 120));
+    const playerList = run.players.map((p) => ({ name: p.name, color: p.color, emoji: p.emoji }));
+
     if (STANDALONE) {
       const cfg = {
         mode: run.mode,
         players: run.mode === 'official' ? run.players.length : null,
+        maxDuration,
         p1Name: run.players[0]?.name || 'P1',
         p2Name: run.players[1]?.name || 'P2',
         p1Color: run.players[0]?.color || '#00f5d4',
         p2Color: run.players[1]?.color || '#ff4d6d',
+        playerList,
       };
       frame.removeAttribute('src');
       frame.srcdoc = STANDALONE.buildGameSrcdoc(run.game, cfg);
     } else {
       const params = new URLSearchParams();
       params.set('mode', run.mode);
+      params.set('maxDuration', String(maxDuration));
       if (run.mode === 'official') {
         params.set('players', String(run.players.length));
         if (run.players[0]) {
@@ -2397,6 +2503,7 @@
           params.set('p2', run.players[1].name);
           params.set('p2Color', run.players[1].color);
         }
+        params.set('playerList', JSON.stringify(playerList));
       }
       params.set('_t', String(Date.now()));
       frame.removeAttribute('srcdoc');
@@ -2738,8 +2845,10 @@
     if (entries.length === 1) {
       winnerIdx = 0;
     } else if (entries.length >= 2) {
-      if (entries[0].score > entries[1].score) winnerIdx = 0;
-      else if (entries[1].score > entries[0].score) winnerIdx = 1;
+      const sorted = [...entries].sort((a, b) => b.score - a.score);
+      if (sorted[0].score > sorted[1].score) {
+        winnerIdx = sorted[0].playerIndex;
+      }
     }
 
     try {
@@ -2806,18 +2915,69 @@
     });
   }
 
-  function openEventsModal() {
-    document.getElementById('new-event-card').classList.toggle('hidden', Boolean(STANDALONE));
-    document.getElementById('standalone-events-box').classList.toggle('hidden', !STANDALONE);
+  function resetEventForm() {
+    state.editingEventId = null;
+    const card = document.getElementById('new-event-card');
+    card.classList.remove('editing-event');
+    card.classList.toggle('hidden', Boolean(STANDALONE));
+    document.getElementById('event-form-banner').classList.add('hidden');
+    document.getElementById('input-new-event').value = '';
+    document.getElementById('input-power-slider').value = '2';
+    document.getElementById('input-machine-note').value = '';
+    document.getElementById('input-max-duration').value = '120';
+    document.getElementById('input-max-parallel').value = '2';
+    document.getElementById('input-event-style').value = 'freeform';
+    document.getElementById('input-event-theme').value = '';
+    document.getElementById('btn-create-event').textContent = '➕ Create Event';
+    document.getElementById('btn-create-event').classList.remove('btn-gold');
+    document.getElementById('btn-create-event').classList.add('btn-cyan');
+    syncPowerSliderUI();
+  }
 
-    if (!STANDALONE) {
-      document.getElementById('input-new-event').value = '';
-      document.getElementById('input-power-slider').value = '2';
-      document.getElementById('input-machine-note').value = '';
-      document.getElementById('input-event-style').value = 'freeform';
-      document.getElementById('input-event-theme').value = '';
-      syncPowerSliderUI();
+  function enterEditEventMode(ev) {
+    state.editingEventId = ev.id;
+    const card = document.getElementById('new-event-card');
+    card.classList.remove('hidden');
+    card.classList.add('editing-event');
+    document.getElementById('event-form-banner').classList.remove('hidden');
+    document.getElementById('event-form-banner-text').textContent = `✏️ EDITING EVENT: ${ev.name.toUpperCase()}`;
+
+    const s = ev.settings || {};
+    document.getElementById('input-new-event').value = ev.name || '';
+    document.getElementById('input-power-slider').value = String(Math.max(0, Math.min(5, Number(s.powerTier ?? 2))));
+    document.getElementById('input-machine-note').value = s.machineNote || '';
+    const durSel = document.getElementById('input-max-duration');
+    const durVal = String(Number(s.maxDurationSeconds ?? 120) || 120);
+    if (!Array.from(durSel.options).some((o) => o.value === durVal)) {
+      const opt = document.createElement('option');
+      opt.value = durVal;
+      opt.textContent = `⏱️ ${durVal} sec`;
+      durSel.appendChild(opt);
     }
+    durSel.value = durVal;
+
+    const parSel = document.getElementById('input-max-parallel');
+    const parVal = String(Math.max(1, Math.min(8, Number(s.maxParallelPlayers ?? 2) || 2)));
+    if (!Array.from(parSel.options).some((o) => o.value === parVal)) {
+      const opt = document.createElement('option');
+      opt.value = parVal;
+      opt.textContent = `${parVal} Players`;
+      parSel.appendChild(opt);
+    }
+    parSel.value = parVal;
+
+    document.getElementById('input-event-style').value = s.stylePreset || 'freeform';
+    document.getElementById('input-event-theme').value = s.themeNote || '';
+    document.getElementById('btn-create-event').textContent = '💾 Save Event';
+    document.getElementById('btn-create-event').classList.remove('btn-cyan');
+    document.getElementById('btn-create-event').classList.add('btn-gold');
+    syncPowerSliderUI();
+    ensureFocus(document.getElementById('input-new-event'));
+  }
+
+  function openEventsModal() {
+    document.getElementById('standalone-events-box').classList.toggle('hidden', !STANDALONE);
+    resetEventForm();
     document.getElementById('modal-events').classList.remove('hidden');
     renderEventsModal();
     ensureFocus(
@@ -2828,6 +2988,7 @@
   }
 
   function closeEventsModal() {
+    state.editingEventId = null;
     document.getElementById('modal-events').classList.add('hidden');
     ensureFocus();
   }
@@ -2845,7 +3006,13 @@
 
       const tierIdx = Math.max(0, Math.min(5, Number(ev.settings?.powerTier ?? 2)));
       const tierInfo = POWER_TIER_UI[tierIdx];
-      const specParts = [`${tierInfo.icon} ${tierInfo.label}`];
+      const durSec = Number(ev.settings?.maxDurationSeconds ?? 120) || 120;
+      const maxPar = Number(ev.settings?.maxParallelPlayers ?? 2) || 2;
+      const specParts = [
+        `${tierInfo.icon} ${tierInfo.label}`,
+        `⏱️ ${formatDurationShort(durSec)}`,
+        `🎮 up to ${maxPar}P`,
+      ];
       if (ev.settings?.themeNote) specParts.push(`🎨 ${ev.settings.themeNote}`);
       else if (ev.settings?.stylePreset && ev.settings.stylePreset !== 'freeform') {
         specParts.push(`✨ ${ev.settings.stylePreset}`);
@@ -2860,6 +3027,14 @@
       `;
 
       const actions = item.querySelector('.event-item-actions');
+
+      const btnEdit = document.createElement('button');
+      btnEdit.className = 'arcade-btn btn-sm btn-secondary';
+      btnEdit.setAttribute('data-nav', '');
+      btnEdit.textContent = '✏️ Edit';
+      btnEdit.title = 'Edit event name, hardware tier, max match length, and player capacity';
+      btnEdit.addEventListener('click', () => enterEditEventMode(ev));
+      actions.appendChild(btnEdit);
 
       if (!STANDALONE) {
         const btnOpen = document.createElement('button');
@@ -2927,7 +3102,7 @@
     }
   }
 
-  async function createEventFromModal() {
+  async function saveEventFromModal() {
     const input = document.getElementById('input-new-event');
     const name = input.value.trim();
     if (!name) {
@@ -2937,26 +3112,52 @@
     }
     const powerTier = Number(document.getElementById('input-power-slider').value);
     const machineNote = document.getElementById('input-machine-note').value.trim();
+    const maxDurationSeconds = Number(document.getElementById('input-max-duration').value) || 120;
+    const maxParallelPlayers = Number(document.getElementById('input-max-parallel').value) || 2;
     const stylePreset = document.getElementById('input-event-style').value;
     const themeNote = document.getElementById('input-event-theme').value.trim();
 
     try {
-      const res = await api('/api/events', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          activate: true,
-          powerTier,
-          machineNote,
-          stylePreset,
-          themeNote,
-        }),
-      });
-      sfx.notify();
-      showToast(`Created "${res.event.name}"!`);
-      await refreshAll(res.event.id);
-      closeEventsModal();
+      if (state.editingEventId) {
+        const targetId = state.editingEventId;
+        const res = await api(`/api/events/${encodeURIComponent(targetId)}/settings`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            powerTier,
+            machineNote,
+            maxDurationSeconds,
+            maxParallelPlayers,
+            stylePreset,
+            themeNote,
+          }),
+        });
+        sfx.notify();
+        showToast(`Saved "${res.event.name}"!`);
+        resetEventForm();
+        await refreshAll(state.viewingEventId);
+        renderEventsModal();
+      } else {
+        const res = await api('/api/events', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            activate: true,
+            powerTier,
+            machineNote,
+            maxDurationSeconds,
+            maxParallelPlayers,
+            stylePreset,
+            themeNote,
+          }),
+        });
+        sfx.notify();
+        showToast(`Created "${res.event.name}"!`);
+        await refreshAll(res.event.id);
+        closeEventsModal();
+      }
     } catch (err) {
       showToast(`Error: ${err.message}`);
     }
@@ -3244,6 +3445,30 @@
     return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(1);
   }
 
+  function formatDurationShort(secs) {
+    const s = Math.max(1, Math.round(Number(secs) || 120));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    if (m === 0) return `${r}s`;
+    return r === 0 ? `${m}m` : `${m}:${String(r).padStart(2, '0')}`;
+  }
+
+  function getGamePlayerRange(game) {
+    let minP = Number(game?.minPlayers);
+    let maxP = Number(game?.maxPlayers);
+    if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+      const raw = String(game?.playerMode || '1-2P').trim().toUpperCase().replace(/[–—]/g, '-');
+      const r = raw.match(/(\d+)\s*-\s*(\d+)/);
+      const s = raw.match(/(\d+)/);
+      if (r) { minP = Number(r[1]); maxP = Number(r[2]); }
+      else if (s) { minP = Number(s[1]); maxP = Number(s[1]); }
+      else { minP = 1; maxP = 2; }
+    }
+    minP = Math.max(1, Math.min(8, Math.round(minP)));
+    maxP = Math.max(minP, Math.min(8, Math.round(maxP)));
+    return { minPlayers: minP, maxPlayers: maxP, playerMode: minP === maxP ? `${minP}P` : `${minP}-${maxP}P` };
+  }
+
   // ============================================================
   // Wire UI Events & Boot
   // ============================================================
@@ -3407,9 +3632,21 @@
     document.getElementById('btn-launch-delete').addEventListener('click', handleDeleteSelectedGame);
     document.querySelectorAll('[data-edit-mode]').forEach((b) => {
       b.addEventListener('click', () => {
-        state.editMode = b.getAttribute('data-edit-mode');
+        const range = getGamePlayerRange({ playerMode: b.getAttribute('data-edit-mode') });
+        state.editMinP = range.minPlayers;
+        state.editMaxP = range.maxPlayers;
         syncEditModeButtons();
       });
+    });
+    document.getElementById('edit-game-minp').addEventListener('change', (e) => {
+      state.editMinP = Number(e.target.value) || 1;
+      if (state.editMaxP < state.editMinP) state.editMaxP = state.editMinP;
+      syncEditModeButtons();
+    });
+    document.getElementById('edit-game-maxp').addEventListener('change', (e) => {
+      state.editMaxP = Number(e.target.value) || 1;
+      if (state.editMinP > state.editMaxP) state.editMinP = state.editMaxP;
+      syncEditModeButtons();
     });
     document.getElementById('btn-edit-game-save').addEventListener('click', saveEditGame);
 
@@ -3433,19 +3670,10 @@
     document.getElementById('btn-launch-practice').addEventListener('click', () => startGameRun('practice'));
     document.getElementById('btn-launch-official').addEventListener('click', () => startGameRun('official'));
     document.getElementById('btn-launch-add-player').addEventListener('click', () => openPlayerModal(true, null));
-    document.getElementById('btn-count-1p').addEventListener('click', () => {
-      state.officialPlayerCount = 1;
-      renderLaunchModal();
-      ensureFocus(document.getElementById('btn-count-1p'));
-    });
-    document.getElementById('btn-count-2p').addEventListener('click', () => {
-      state.officialPlayerCount = 2;
-      renderLaunchModal();
-      ensureFocus(document.getElementById('btn-count-2p'));
-    });
 
     // Events Modal + Standalone Offline Reset Controls
-    document.getElementById('btn-create-event').addEventListener('click', createEventFromModal);
+    document.getElementById('btn-create-event').addEventListener('click', saveEventFromModal);
+    document.getElementById('btn-cancel-event-edit').addEventListener('click', resetEventForm);
     document.getElementById('input-power-slider').addEventListener('input', syncPowerSliderUI);
     document.querySelectorAll('#power-ticks .power-tick').forEach((btn) => {
       btn.addEventListener('click', () => {

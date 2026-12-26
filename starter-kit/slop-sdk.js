@@ -299,6 +299,25 @@
       return { x: 0, y: 0, a: false, b: false, start: false };
     }
 
+    if (playerIndex === 2) {
+      return {
+        x: (keys.KeyL ? 1 : 0) - (keys.KeyJ ? 1 : 0),
+        y: (keys.KeyK ? 1 : 0) - (keys.KeyI ? 1 : 0),
+        a: Boolean(keys.KeyU),
+        b: Boolean(keys.KeyO),
+        start: Boolean(keys.Digit3),
+      };
+    }
+    if (playerIndex === 3) {
+      return {
+        x: (keys.Numpad6 ? 1 : 0) - (keys.Numpad4 ? 1 : 0),
+        y: (keys.Numpad5 ? 1 : 0) - (keys.Numpad8 ? 1 : 0),
+        a: Boolean(keys.Numpad0),
+        b: Boolean(keys.NumpadDecimal || keys.NumpadEnter),
+        start: Boolean(keys.Digit4),
+      };
+    }
+
     const map = playerIndex === 0 ? bindings.p1 : playerIndex === 1 ? bindings.p2 : null;
     if (!map) return { x: 0, y: 0, a: false, b: false, start: false };
 
@@ -588,28 +607,77 @@
     finishedOnce = false;
   }
 
+  function normalizePlayerList(rawList, p1Name, p2Name, p1Color, p2Color, players) {
+    if (Array.isArray(rawList) && rawList.length > 0) {
+      return rawList.map(function (p, i) {
+        return {
+          name: (p && p.name) || 'P' + (i + 1),
+          color: (p && p.color) || (i === 0 ? p1Color : i === 1 ? p2Color : '#ffd60a'),
+          emoji: (p && p.emoji) || '👾',
+        };
+      });
+    }
+    const defaults = [
+      { name: p1Name, color: p1Color, emoji: '👾' },
+      { name: p2Name, color: p2Color, emoji: '👾' },
+    ];
+    if (typeof players === 'number' && players >= 1) {
+      const out = [];
+      for (let i = 0; i < players; i++) {
+        out.push(defaults[i] || { name: 'P' + (i + 1), color: '#ffd60a', emoji: '👾' });
+      }
+      return out;
+    }
+    return defaults;
+  }
+
   function getConfig() {
     if (global.__SLOP_CONFIG__ && typeof global.__SLOP_CONFIG__ === 'object') {
       const c = global.__SLOP_CONFIG__;
       const pCount = parseInt(String(c.players || ''), 10);
+      const players = pCount >= 1 && pCount <= 8 ? pCount : null;
+      const dur = parseInt(String(c.maxDuration || ''), 10);
+      const maxDuration = dur >= 15 && dur <= 3600 ? dur : 120;
+      const p1Name = c.p1Name || (c.playerList && c.playerList[0] && c.playerList[0].name) || 'P1';
+      const p2Name = c.p2Name || (c.playerList && c.playerList[1] && c.playerList[1].name) || 'P2';
+      const p1Color = c.p1Color || (c.playerList && c.playerList[0] && c.playerList[0].color) || '#00f5d4';
+      const p2Color = c.p2Color || (c.playerList && c.playerList[1] && c.playerList[1].color) || '#ff4d6d';
+      const playerList = normalizePlayerList(c.playerList, p1Name, p2Name, p1Color, p2Color, players);
       return {
         mode: c.mode || 'standalone',
-        players: pCount === 1 || pCount === 2 ? pCount : null,
-        p1Name: c.p1Name || 'P1',
-        p2Name: c.p2Name || 'P2',
-        p1Color: c.p1Color || '#00f5d4',
-        p2Color: c.p2Color || '#ff4d6d',
+        players: players,
+        maxDuration: maxDuration,
+        p1Name: p1Name,
+        p2Name: p2Name,
+        p1Color: p1Color,
+        p2Color: p2Color,
+        playerList: playerList,
       };
     }
     const params = new URLSearchParams(global.location ? global.location.search : '');
     const playersParam = parseInt(params.get('players') || '', 10);
+    const players = playersParam >= 1 && playersParam <= 8 ? playersParam : null;
+    const durParam = parseInt(params.get('maxDuration') || '', 10);
+    const maxDuration = durParam >= 15 && durParam <= 3600 ? durParam : 120;
+    let parsedList = null;
+    const rawListParam = params.get('playerList');
+    if (rawListParam) {
+      try { parsedList = JSON.parse(rawListParam); } catch (_e) {}
+    }
+    const p1Name = params.get('p1') || (parsedList && parsedList[0] && parsedList[0].name) || 'P1';
+    const p2Name = params.get('p2') || (parsedList && parsedList[1] && parsedList[1].name) || 'P2';
+    const p1Color = params.get('p1Color') || (parsedList && parsedList[0] && parsedList[0].color) || '#00f5d4';
+    const p2Color = params.get('p2Color') || (parsedList && parsedList[1] && parsedList[1].color) || '#ff4d6d';
+    const playerList = normalizePlayerList(parsedList, p1Name, p2Name, p1Color, p2Color, players);
     return {
       mode: params.get('mode') || 'standalone',
-      players: playersParam === 1 || playersParam === 2 ? playersParam : null,
-      p1Name: params.get('p1') || 'P1',
-      p2Name: params.get('p2') || 'P2',
-      p1Color: params.get('p1Color') || '#00f5d4',
-      p2Color: params.get('p2Color') || '#ff4d6d',
+      players: players,
+      maxDuration: maxDuration,
+      p1Name: p1Name,
+      p2Name: p2Name,
+      p1Color: p1Color,
+      p2Color: p2Color,
+      playerList: playerList,
     };
   }
 
@@ -625,6 +693,6 @@
     formatKeyCode: formatKeyCode,
     openKeyConfig: openKeyConfig,
     closeKeyConfig: closeKeyConfig,
-    version: '1.1.0',
+    version: '1.2.0',
   };
 })(window);

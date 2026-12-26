@@ -42,6 +42,8 @@
     selectedEventId: null,
     selectedEvent: null,
     playerMode: '1-2P',
+    minPlayers: 1,
+    maxPlayers: 2,
     selectedFile: null,
     selectedHtml: null,
     editingGameId: null,
@@ -292,6 +294,47 @@
     });
   }
 
+  function parsePlayerRange(rawMode, minP, maxP) {
+    let mn = Number(minP);
+    let mx = Number(maxP);
+    if (!Number.isFinite(mn) || !Number.isFinite(mx)) {
+      const raw = String(rawMode || '1-2P').trim().toUpperCase().replace(/[–—]/g, '-');
+      const r = raw.match(/(\d+)\s*-\s*(\d+)/);
+      const s = raw.match(/(\d+)/);
+      if (r) { mn = Number(r[1]); mx = Number(r[2]); }
+      else if (s) { mn = Number(s[1]); mx = Number(s[1]); }
+      else { mn = 1; mx = 2; }
+    }
+    mn = Math.max(1, Math.min(8, Math.round(mn)));
+    mx = Math.max(mn, Math.min(8, Math.round(mx)));
+    return { minPlayers: mn, maxPlayers: mx, playerMode: mn === mx ? `${mn}P` : `${mn}-${mx}P` };
+  }
+
+  function extractMetaTag(html, name) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const r1 = new RegExp(`<meta\\b[^>]*\\bname\\s*=\\s*["']${escaped}["'][^>]*\\bcontent\\s*=\\s*["']([^"']*)["'][^>]*>`, 'i');
+    const m1 = html.match(r1);
+    if (m1 && m1[1].trim()) return m1[1].trim();
+    const r2 = new RegExp(`<meta\\b[^>]*\\bcontent\\s*=\\s*["']([^"']*)["'][^>]*\\bname\\s*=\\s*["']${escaped}["'][^>]*>`, 'i');
+    const m2 = html.match(r2);
+    if (m2 && m2[1].trim()) return m2[1].trim();
+    return null;
+  }
+
+  function syncPlayerRangeUI() {
+    const label = state.minPlayers === state.maxPlayers
+      ? `${state.minPlayers}P`
+      : `${state.minPlayers}-${state.maxPlayers}P`;
+    state.playerMode = label;
+    document.querySelectorAll('#mode-pills .mode-pill').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-mode') === label);
+    });
+    const minSel = document.getElementById('game-min-players');
+    const maxSel = document.getElementById('game-max-players');
+    if (minSel) minSel.value = String(state.minPlayers);
+    if (maxSel) maxSel.value = String(state.maxPlayers);
+  }
+
   async function handlePickedFile(file) {
     const lowerName = (file.name || '').toLowerCase();
     const isHtmlMime = (file.type || '').toLowerCase().includes('html');
@@ -322,23 +365,53 @@
     document.getElementById('drop-title').textContent = `✅ ${file.name}`;
     document.getElementById('drop-sub').textContent = `${(file.size / 1024).toFixed(1)} KB · click or drop to replace`;
 
-    // Auto-fill title if blank
+    // Auto-detect self-announced <meta name="slop:*"> tags
+    const metaTitle = extractMetaTag(text, 'slop:title');
+    const metaAuthor = extractMetaTag(text, 'slop:author');
+    const metaPlayers = extractMetaTag(text, 'slop:players');
+    const detectedBits = [];
+
     const titleInput = document.getElementById('game-title');
-    if (!titleInput.value.trim()) {
-      const clean = file.name
-        .replace(/\.html?$/i, '')
-        .replace(/[-_]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-      titleInput.value = clean;
+    if (metaTitle && (!state.editingGameId || !titleInput.value.trim())) {
+      titleInput.value = metaTitle.slice(0, 64);
+      detectedBits.push(`"${metaTitle}"`);
+    } else if (!titleInput.value.trim()) {
+      const titleTag = text.match(/<title[^>]*>([^<]+)<\/title>/i);
+      if (titleTag && titleTag[1].trim()) {
+        titleInput.value = titleTag[1].trim().replace(/\s*[—–-]\s*Slopathlon.*$/i, '').trim().slice(0, 64);
+      } else {
+        const clean = file.name
+          .replace(/\.html?$/i, '')
+          .replace(/[-_]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+        titleInput.value = clean;
+      }
     }
 
-    // Helpful check for Slop SDK usage
+    const authorInput = document.getElementById('game-author');
+    if (metaAuthor && (!authorInput.value.trim() || !state.editingGameId)) {
+      authorInput.value = metaAuthor.slice(0, 40);
+      detectedBits.push(`by ${metaAuthor}`);
+    }
+
+    if (metaPlayers) {
+      const range = parsePlayerRange(metaPlayers);
+      state.minPlayers = range.minPlayers;
+      state.maxPlayers = range.maxPlayers;
+      syncPlayerRangeUI();
+      detectedBits.push(range.playerMode);
+    }
+
+    // Helpful check for Slop SDK usage & detected metadata
     const sdkEl = document.getElementById('sdk-check');
     const hasSdk = text.includes('slop-sdk.js') || text.includes('SLOP_RESULT') || text.includes('Slop.finish');
     sdkEl.classList.remove('hidden', 'ok', 'warn');
     if (hasSdk) {
       sdkEl.classList.add('ok');
-      sdkEl.textContent = '✓ Slopathlon SDK detected';
+      sdkEl.textContent =
+        detectedBits.length > 0
+          ? `✓ Slop SDK + metadata detected (${detectedBits.join(' · ')})`
+          : '✓ Slopathlon SDK detected';
     } else {
       sdkEl.classList.add('warn');
       sdkEl.textContent = "ℹ️ No slop-sdk.js detected (still playable — use Judge's Override for scores)";
@@ -349,17 +422,40 @@
     const pills = document.querySelectorAll('#mode-pills .mode-pill');
     pills.forEach((p) => {
       p.addEventListener('click', () => {
-        state.playerMode = p.getAttribute('data-mode');
-        pills.forEach((b) => b.classList.toggle('active', b === p));
+        const range = parsePlayerRange(p.getAttribute('data-mode'));
+        state.minPlayers = range.minPlayers;
+        state.maxPlayers = range.maxPlayers;
+        syncPlayerRangeUI();
       });
     });
+
+    const minSel = document.getElementById('game-min-players');
+    const maxSel = document.getElementById('game-max-players');
+    if (minSel) {
+      minSel.addEventListener('change', () => {
+        state.minPlayers = Number(minSel.value) || 1;
+        if (state.maxPlayers < state.minPlayers) state.maxPlayers = state.minPlayers;
+        syncPlayerRangeUI();
+      });
+    }
+    if (maxSel) {
+      maxSel.addEventListener('change', () => {
+        state.maxPlayers = Number(maxSel.value) || 1;
+        if (state.minPlayers > state.maxPlayers) state.minPlayers = state.maxPlayers;
+        syncPlayerRangeUI();
+      });
+    }
+    syncPlayerRangeUI();
   }
 
   function enterEditGameMode(game) {
     state.editingGameId = game.id;
     state.selectedFile = null;
     state.selectedHtml = null;
-    state.playerMode = game.playerMode || '1-2P';
+    const range = parsePlayerRange(game.playerMode, game.minPlayers, game.maxPlayers);
+    state.minPlayers = range.minPlayers;
+    state.maxPlayers = range.maxPlayers;
+    syncPlayerRangeUI();
 
     document.getElementById('upload-card').classList.add('editing-mode');
     document.getElementById('upload-card-title').textContent = `✏️ Update Game: ${game.title}`;
@@ -443,6 +539,8 @@
           title,
           author,
           playerMode: state.playerMode,
+          minPlayers: state.minPlayers,
+          maxPlayers: state.maxPlayers,
         };
         if (htmlContent) payload.html = htmlContent;
         await api(
@@ -465,6 +563,8 @@
             title,
             author,
             playerMode: state.playerMode,
+            minPlayers: state.minPlayers,
+            maxPlayers: state.maxPlayers,
             html: htmlContent,
           }),
         });
@@ -674,13 +774,17 @@
     const notesEl = document.getElementById('event-brief-notes');
     if (!pillsEl || !notesEl) return;
 
-    const s = ev?.settings || { powerTier: 2, stylePreset: 'freeform' };
+    const s = ev?.settings || { powerTier: 2, stylePreset: 'freeform', maxDurationSeconds: 120, maxParallelPlayers: 2 };
     const tierIdx = Math.max(0, Math.min(5, Number(s.powerTier ?? 2)));
     const tierLabel = POWER_TIER_LABELS[tierIdx] || POWER_TIER_LABELS[2];
     const styleLabel = STYLE_LABELS[s.stylePreset || 'freeform'] || STYLE_LABELS.freeform;
+    const maxDur = Number(s.maxDurationSeconds ?? 120) || 120;
+    const maxPar = Number(s.maxParallelPlayers ?? 2) || 2;
+    const durStr = maxDur % 60 === 0 ? `${maxDur / 60} min` : `${maxDur}s`;
 
     const pills = [
       `<span class="brief-pill">${escapeHtml(tierLabel)}</span>`,
+      `<span class="brief-pill" style="background:rgba(139,92,246,0.16);border-color:rgba(139,92,246,0.5);color:#c4b5fd">⏱️ Max ${escapeHtml(durStr)} · 🎮 Up to ${maxPar}P</span>`,
       `<span class="brief-pill" style="background:rgba(0,245,212,0.12);border-color:rgba(0,245,212,0.4);color:var(--cyan)">${escapeHtml(styleLabel)}</span>`,
     ];
     if (s.themeNote) {
@@ -721,8 +825,12 @@
 
     const promptEl = document.getElementById('example-prompt');
     if (promptEl) {
+      const maxDur = Number(state.selectedEvent?.settings?.maxDurationSeconds ?? 120) || 120;
+      const maxPar = Number(state.selectedEvent?.settings?.maxParallelPlayers ?? 2) || 2;
+      const durTxt = maxDur % 60 === 0 ? `${maxDur / 60}-minute` : `${maxDur}-second`;
+      const pTxt = maxPar === 1 ? '1-player' : `1-${maxPar} player`;
       if (rawName) {
-        promptEl.textContent = `Read AGENTS.md and build "${rawName}" as a fun 1-2 player couch arcade game in a single ${slug}.html file with a 2-minute timer and a Pause/Help menu.`;
+        promptEl.textContent = `Read AGENTS.md and build "${rawName}" as a fun ${pTxt} couch arcade game in a single ${slug}.html file with a ${durTxt} max timer (via Slop.getConfig().maxDuration) and a Pause/Help menu.`;
       } else {
         promptEl.textContent = EXAMPLE_PROMPTS[promptIdx];
       }

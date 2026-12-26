@@ -23,7 +23,27 @@ Built to run on a **Raspberry Pi 500** hooked up to a living-room TV — or **an
 
 ## 🚀 Quick Start
 
-### 1. Install Deno
+### Option A: Download Standalone App (No Deno Required)
+
+Download the pre-compiled standalone app for your OS from the [**GitHub Releases**](https://github.com/Bjoern/slopathlon/releases/latest) page — everything (UI, Starter Kit, SDK, and demo games) is bundled into a single executable:
+
+| Platform | Architecture | Download |
+| --- | --- | --- |
+| **Windows** | 64-bit (Intel / AMD) | `slopathlon-windows-x64.exe` |
+| **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `slopathlon-windows-arm64.exe` |
+| **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `slopathlon-macos-arm64.zip` |
+| **macOS** | Intel | `slopathlon-macos-x64.zip` |
+| **Linux** | 64-bit (x86_64) | `slopathlon-linux-x64.tar.gz` |
+| **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `slopathlon-linux-arm64.tar.gz` |
+
+- **Windows:** Double-click `slopathlon-windows-x64.exe` (click **More info → Run anyway** if SmartScreen prompts) and allow Private Network firewall access. Your browser opens automatically to `http://localhost:8000/`.
+- **macOS:** Unzip and double-click `slopathlon`. On first launch, allow it in **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./slopathlon`).
+- **Linux / Raspberry Pi:** Extract with `tar -xzf slopathlon-linux-arm64.tar.gz` and run `./slopathlon`.
+- **Optional CLI flags:** `--port 3000`, `--data-dir ./my-data`, `--no-browser`, `--help`.
+
+### Option B: Run from Source (with Deno)
+
+#### 1. Install Deno
 Install [Deno](https://deno.com/) on the **host computer** (Raspberry Pi 500, laptop, or desktop):
 
 - **macOS / Linux / Raspberry Pi:**
@@ -35,7 +55,7 @@ Install [Deno](https://deno.com/) on the **host computer** (Raspberry Pi 500, la
   irm https://deno.land/install.ps1 | iex
   ```
 
-### 2. Run Slopathlon
+#### 2. Run Slopathlon
 Clone this repository and start the server:
 
 ```bash
@@ -44,9 +64,9 @@ cd slopathlon
 deno task start
 ```
 
-*(Optionally set `PORT=3000` if you want a different port. On Windows, allow Deno through the Private Network firewall prompt so friends on Wi-Fi can connect.)*
+*(You can also build a local standalone executable anytime with `deno task compile`. Optionally set `PORT=3000` if you want a different port. On Windows, allow Deno/Slopathlon through the Private Network firewall prompt so friends on Wi-Fi can connect.)*
 
-### 3. Open the Screens
+### Open the Screens
 - **On the TV / Host Machine:** Open `http://localhost:8000/` (F11 for fullscreen).
 - **On Guests' Laptops / Phones (same Wi-Fi):** Scan the QR code shown in the top-right of the TV (or click **`📋 Copy URL`**), or visit `http://<host-lan-ip>:8000/upload`.
 

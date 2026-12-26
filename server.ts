@@ -1,16 +1,129 @@
 // Slopathlon — Minimal Zero-Dependency Deno Server
-// Run: deno task start  (or deno run --allow-net --allow-read --allow-write --allow-sys server.ts)
+// Run: deno task start  (or deno run --allow-net --allow-read --allow-write --allow-sys --allow-env server.ts)
 
-const PORT = Number(Deno.env.get("PORT") || "8000");
-const HOST = Deno.env.get("HOST") || "0.0.0.0";
+const IS_STANDALONE = Boolean(Deno.build.standalone);
 
-const ROOT_DIR = Deno.cwd();
-const DATA_DIR = `${ROOT_DIR}/data`;
+function safeEnvGet(key: string): string | undefined {
+  try {
+    return Deno.env.get(key);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseCliArgs(args: string[]) {
+  let port: number | undefined;
+  let host: string | undefined;
+  let dataDir: string | undefined;
+  let noBrowser = false;
+  let openBrowser = false;
+  let showHelp = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-h" || a === "--help") {
+      showHelp = true;
+    } else if (a === "--no-browser") {
+      noBrowser = true;
+    } else if (a === "--open") {
+      openBrowser = true;
+    } else if ((a === "-p" || a === "--port") && args[i + 1]) {
+      port = Number(args[++i]);
+    } else if (a.startsWith("--port=")) {
+      port = Number(a.slice("--port=".length));
+    } else if (a === "--host" && args[i + 1]) {
+      host = args[++i];
+    } else if (a.startsWith("--host=")) {
+      host = a.slice("--host=".length);
+    } else if (a === "--data-dir" && args[i + 1]) {
+      dataDir = args[++i];
+    } else if (a.startsWith("--data-dir=")) {
+      dataDir = a.slice("--data-dir=".length);
+    }
+  }
+  return { port, host, dataDir, noBrowser, openBrowser, showHelp };
+}
+
+function stripTrailingSep(p: string): string {
+  return p.length > 1 ? p.replace(/[\\/]+$/, "") : p;
+}
+
+function parentDir(filePath: string): string {
+  const clean = stripTrailingSep(filePath);
+  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  if (idx <= 0) return Deno.cwd();
+  // Preserve Windows drive root like "C:/"
+  if (idx === 2 && /^[a-zA-Z]:/.test(clean)) return clean.slice(0, 3);
+  return clean.slice(0, idx);
+}
+
+function isReadOnlyInstallDir(dir: string): boolean {
+  const norm = dir.replace(/\\/g, "/");
+  return (
+    /\.app\/Contents\//i.test(norm) ||
+    /AppTranslocation/i.test(norm) ||
+    /^\/(usr|bin|sbin|opt|nix|Applications)(\/|$)/.test(norm) ||
+    /^[a-z]:\/Program Files( \(x86\))?(\/|$)/i.test(norm)
+  );
+}
+
+function canWriteDirectory(dir: string): boolean {
+  try {
+    const probe = `${stripTrailingSep(dir)}/.slopathlon-write-test-${Date.now()}`;
+    Deno.writeTextFileSync(probe, "");
+    Deno.removeSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function osUserDataDir(): string {
+  if (Deno.build.os === "windows") {
+    const base = safeEnvGet("LOCALAPPDATA") || safeEnvGet("USERPROFILE") || Deno.cwd();
+    return `${stripTrailingSep(base)}/Slopathlon/data`;
+  }
+  if (Deno.build.os === "darwin") {
+    const home = safeEnvGet("HOME") || Deno.cwd();
+    return `${stripTrailingSep(home)}/Library/Application Support/Slopathlon/data`;
+  }
+  const xdg = safeEnvGet("XDG_DATA_HOME");
+  if (xdg) return `${stripTrailingSep(xdg)}/slopathlon/data`;
+  const home = safeEnvGet("HOME") || Deno.cwd();
+  return `${stripTrailingSep(home)}/.local/share/slopathlon/data`;
+}
+
+function resolveDataDir(override?: string): string {
+  const explicit = override || safeEnvGet("SLOPATHLON_DATA_DIR") || safeEnvGet("DATA_DIR");
+  if (explicit && explicit.trim()) {
+    return stripTrailingSep(explicit.trim());
+  }
+  if (!IS_STANDALONE) {
+    return `${stripTrailingSep(Deno.cwd())}/data`;
+  }
+  try {
+    const execDir = parentDir(Deno.execPath());
+    if (!isReadOnlyInstallDir(execDir) && canWriteDirectory(execDir)) {
+      return `${stripTrailingSep(execDir)}/data`;
+    }
+  } catch {
+    // Fall through to OS user data directory
+  }
+  return osUserDataDir();
+}
+
+const CLI = parseCliArgs(Deno.args);
+const rawPort = CLI.port ?? Number(safeEnvGet("PORT") || "8000");
+const PORT = Number.isFinite(rawPort) && rawPort > 0 && rawPort <= 65535 ? Math.round(rawPort) : 8000;
+const HOST = CLI.host || safeEnvGet("HOST") || "0.0.0.0";
+
+const ASSETS_DIR = stripTrailingSep(import.meta.dirname || Deno.cwd());
+const DATA_DIR = resolveDataDir(CLI.dataDir);
 const EVENTS_DIR = `${DATA_DIR}/events`;
 const STATE_FILE = `${DATA_DIR}/state.json`;
-const PUBLIC_DIR = `${ROOT_DIR}/public`;
-const STARTER_DIR = `${ROOT_DIR}/starter-kit`;
-const DEMO_GAMES_DIR = `${ROOT_DIR}/demo-games`;
+const PUBLIC_DIR = `${ASSETS_DIR}/public`;
+const STARTER_DIR = `${ASSETS_DIR}/starter-kit`;
+const DEMO_GAMES_DIR = `${ASSETS_DIR}/demo-games`;
 
 const RANK_POINTS = [10, 7, 5, 3];
 const PARTICIPATION_POINTS = 1;
@@ -27,7 +140,9 @@ interface GameMeta {
   id: string;
   title: string;
   author: string;
-  playerMode: "1P" | "2P" | "1-2P";
+  playerMode: string;
+  minPlayers?: number;
+  maxPlayers?: number;
   file: string;
   uploadedAt: string;
 }
@@ -54,6 +169,8 @@ interface EventSettings {
   machineNote?: string;
   stylePreset?: string;
   themeNote?: string;
+  maxDurationSeconds?: number; // 30..600, default 120
+  maxParallelPlayers?: number; // 1..8, default 2
 }
 
 interface EventData {
@@ -422,7 +539,8 @@ async function ensureSeededDemoEvent(): Promise<void> {
   for (const g of DEMO_SEED_GAMES) {
     const src = `${DEMO_GAMES_DIR}/${g.file}`;
     if (await exists(src)) {
-      await Deno.copyFile(src, `${gamesDir(demoId)}/${g.file}`);
+      const bytes = await Deno.readFile(src);
+      await Deno.writeFile(`${gamesDir(demoId)}/${g.file}`, bytes);
       games.push({ ...g, uploadedAt: now });
     }
   }
@@ -437,6 +555,8 @@ async function ensureSeededDemoEvent(): Promise<void> {
       machineNote: "",
       stylePreset: "freeform",
       themeNote: "",
+      maxDurationSeconds: 120,
+      maxParallelPlayers: 2,
     },
     players: [
       { id: "p_raccoon", name: "Raccoon", emoji: "🦝", color: "#00f5d4", createdAt: now },
@@ -514,6 +634,101 @@ async function saveScores(eventId: string, scores: ScoresFile): Promise<void> {
   await writeJson(scoresFile(eventId), scores);
 }
 
+function clampMaxDuration(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 120;
+  return Math.max(30, Math.min(600, Math.round(n)));
+}
+
+function clampMaxParallel(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 2;
+  return Math.max(1, Math.min(8, Math.round(n)));
+}
+
+function normalizePlayerRange(
+  playerMode?: string,
+  minPlayers?: unknown,
+  maxPlayers?: unknown
+): { minPlayers: number; maxPlayers: number; playerMode: string } {
+  let minP = Number(minPlayers);
+  let maxP = Number(maxPlayers);
+
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+    const raw = String(playerMode || "").trim().toUpperCase().replace(/[–—]/g, "-");
+    const rangeMatch = raw.match(/(\d+)\s*-\s*(\d+)/);
+    const singleMatch = raw.match(/(\d+)/);
+    if (rangeMatch) {
+      minP = Number(rangeMatch[1]);
+      maxP = Number(rangeMatch[2]);
+    } else if (singleMatch) {
+      minP = Number(singleMatch[1]);
+      maxP = Number(singleMatch[1]);
+    } else {
+      minP = 1;
+      maxP = 2;
+    }
+  }
+
+  minP = Math.max(1, Math.min(8, Math.round(minP)));
+  maxP = Math.max(minP, Math.min(8, Math.round(maxP)));
+  const label = minP === maxP ? `${minP}P` : `${minP}-${maxP}P`;
+  return { minPlayers: minP, maxPlayers: maxP, playerMode: label };
+}
+
+function extractMetaTag(html: string, name: string): string | null {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re1 = new RegExp(
+    `<meta\\b[^>]*\\bname\\s*=\\s*["']${escaped}["'][^>]*\\bcontent\\s*=\\s*["']([^"']*)["'][^>]*>`,
+    "i"
+  );
+  const m1 = html.match(re1);
+  if (m1 && m1[1].trim()) return m1[1].trim();
+  const re2 = new RegExp(
+    `<meta\\b[^>]*\\bcontent\\s*=\\s*["']([^"']*)["'][^>]*\\bname\\s*=\\s*["']${escaped}["'][^>]*>`,
+    "i"
+  );
+  const m2 = html.match(re2);
+  if (m2 && m2[1].trim()) return m2[1].trim();
+  return null;
+}
+
+function extractGameMetaFromHtml(html: string): {
+  title?: string;
+  author?: string;
+  playerMode?: string;
+  minPlayers?: number;
+  maxPlayers?: number;
+} {
+  const out: {
+    title?: string;
+    author?: string;
+    playerMode?: string;
+    minPlayers?: number;
+    maxPlayers?: number;
+  } = {};
+  const metaTitle = extractMetaTag(html, "slop:title");
+  if (metaTitle) {
+    out.title = metaTitle.slice(0, 64);
+  } else {
+    const titleTag = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+    if (titleTag && titleTag[1].trim()) {
+      out.title = titleTag[1].trim().replace(/\s*[—–-]\s*Slopathlon.*$/i, "").trim().slice(0, 64);
+    }
+  }
+  const metaAuthor = extractMetaTag(html, "slop:author");
+  if (metaAuthor) out.author = metaAuthor.slice(0, 40);
+
+  const metaPlayers = extractMetaTag(html, "slop:players");
+  if (metaPlayers) {
+    const r = normalizePlayerRange(metaPlayers);
+    out.playerMode = r.playerMode;
+    out.minPlayers = r.minPlayers;
+    out.maxPlayers = r.maxPlayers;
+  }
+  return out;
+}
+
 function buildTournamentMatches(
   event: EventData,
   opts: { shuffleGames?: boolean; gameIds?: string[]; playerIds?: string[] } = {}
@@ -538,13 +753,17 @@ function buildTournamentMatches(
   const matches: TournamentMatch[] = [];
   if (games.length === 0 || players.length === 0) return matches;
 
+  const hostCap = clampMaxParallel(event.settings?.maxParallelPlayers ?? 2);
+
   for (let gIdx = 0; gIdx < games.length; gIdx++) {
     const game = games[gIdx];
-    // Rotate player order each game so matchups vary across games
+    const range = normalizePlayerRange(game.playerMode, game.minPlayers, game.maxPlayers);
     const offset = gIdx % players.length;
     const rotated = [...players.slice(offset), ...players.slice(0, offset)];
 
-    if (game.playerMode === "1P" || rotated.length === 1) {
+    const groupCap = Math.max(1, Math.min(range.maxPlayers, hostCap));
+
+    if (groupCap === 1 || rotated.length === 1) {
       for (const p of rotated) {
         matches.push({
           id: randomId("m"),
@@ -554,30 +773,35 @@ function buildTournamentMatches(
           status: "pending",
         });
       }
-    } else if (game.playerMode === "1-2P") {
-      for (let i = 0; i < rotated.length; i += 2) {
-        const pair = rotated[i + 1] ? [rotated[i].id, rotated[i + 1].id] : [rotated[i].id];
-        matches.push({
-          id: randomId("m"),
-          gameId: game.id,
-          gameTitle: game.title,
-          playerIds: pair,
-          status: "pending",
-        });
+      continue;
+    }
+
+    // Distribute players into balanced heats (e.g., 9 players with cap 4 -> [3, 3, 3])
+    const numHeats = Math.ceil(rotated.length / groupCap);
+    const baseSize = Math.floor(rotated.length / numHeats);
+    const extra = rotated.length % numHeats;
+    let cursor = 0;
+
+    for (let h = 0; h < numHeats; h++) {
+      const size = baseSize + (h < extra ? 1 : 0);
+      const heat = rotated.slice(cursor, cursor + size).map((p) => p.id);
+      cursor += size;
+
+      // Pad short heats if the game strictly requires minPlayers (e.g. 2P-only with 3 players)
+      const targetMin = Math.min(range.minPlayers, groupCap, rotated.length);
+      for (let k = 0; heat.length < targetMin && k < rotated.length; k++) {
+        if (!heat.includes(rotated[k].id)) {
+          heat.push(rotated[k].id);
+        }
       }
-    } else {
-      // 2P only (rotated.length >= 2)
-      for (let i = 0; i < rotated.length; i += 2) {
-        const pA = rotated[i].id;
-        const pB = rotated[i + 1] ? rotated[i + 1].id : rotated[0].id;
-        matches.push({
-          id: randomId("m"),
-          gameId: game.id,
-          gameTitle: game.title,
-          playerIds: [pA, pB],
-          status: "pending",
-        });
-      }
+
+      matches.push({
+        id: randomId("m"),
+        gameId: game.id,
+        gameTitle: game.title,
+        playerIds: heat,
+        status: "pending",
+      });
     }
   }
 
@@ -1089,6 +1313,12 @@ async function buildCustomizedInstructions(url: URL): Promise<{
   const stylePreset = STYLE_PRESETS[styleKey] || null;
   const machineNote = (url.searchParams.get("machineNote") ?? evSettings.machineNote ?? "").trim().slice(0, 160);
   const themeNote = (url.searchParams.get("themeNote") ?? evSettings.themeNote ?? "").trim().slice(0, 160);
+  const maxDurationSeconds = clampMaxDuration(
+    url.searchParams.get("maxDuration") ?? evSettings.maxDurationSeconds ?? 120
+  );
+  const maxParallelPlayers = clampMaxParallel(
+    url.searchParams.get("maxPlayers") ?? evSettings.maxParallelPlayers ?? 2
+  );
 
   const folderName = rawName ? slugify(rawName, "slopathlon-game") : "slopathlon-starter-kit";
 
@@ -1100,6 +1330,15 @@ async function buildCustomizedInstructions(url: URL): Promise<{
     customLines.push(`- **Game Title:** ${rawName}`);
     customLines.push(`- **Suggested Output File:** \`${folderName}.html\` (single self-contained HTML file)`);
   }
+  const mins = Math.floor(maxDurationSeconds / 60);
+  const secs = maxDurationSeconds % 60;
+  const durLabel = mins > 0 ? `${mins}:${String(secs).padStart(2, "0")} (${maxDurationSeconds}s)` : `${maxDurationSeconds}s`;
+  customLines.push(
+    `- **Target Max Match Length:** ${durLabel} — read \`Slop.getConfig().maxDuration || ${maxDurationSeconds}\` so the game adapts if replayed in other events.`
+  );
+  customLines.push(
+    `- **Host Parallel Player Capacity:** Up to **${maxParallelPlayers} player${maxParallelPlayers === 1 ? "" : "s"} simultaneously** — declare supported player counts in \`<meta name="slop:players" content="1-${maxParallelPlayers}" />\`.`
+  );
   // Always include Target Machine if customized away from default Pi 500 or if a custom note was provided
   if (powerTier !== 2 || machineNote) {
     customLines.push(
@@ -1325,7 +1564,14 @@ async function routeRequest(req: Request): Promise<Response> {
         createdAt: ev.createdAt,
         status: ev.status || "active",
         clonedFrom: ev.clonedFrom || null,
-        settings: ev.settings || { powerTier: 2, stylePreset: "freeform" },
+        settings: {
+          powerTier: clampPowerTier(ev.settings?.powerTier ?? 2),
+          machineNote: ev.settings?.machineNote || "",
+          stylePreset: ev.settings?.stylePreset || "freeform",
+          themeNote: ev.settings?.themeNote || "",
+          maxDurationSeconds: clampMaxDuration(ev.settings?.maxDurationSeconds ?? 120),
+          maxParallelPlayers: clampMaxParallel(ev.settings?.maxParallelPlayers ?? 2),
+        },
         playerCount: ev.players.length,
         gameCount: ev.games.length,
         runCount: sc.runs.length,
@@ -1347,13 +1593,15 @@ async function routeRequest(req: Request): Promise<Response> {
       machineNote?: string;
       stylePreset?: string;
       themeNote?: string;
+      maxDurationSeconds?: number;
+      maxParallelPlayers?: number;
     };
     try {
       body = await req.json();
     } catch {
       return errorResponse("Invalid JSON body");
     }
-    const name = String(body.name || "").trim();
+    const name = String(body.name || "").trim().slice(0, 64);
     if (!name) return errorResponse("Event name is required");
 
     let baseId = slugify(name, "event");
@@ -1378,6 +1626,8 @@ async function routeRequest(req: Request): Promise<Response> {
         machineNote: String(body.machineNote || "").trim().slice(0, 160),
         stylePreset,
         themeNote: String(body.themeNote || "").trim().slice(0, 160),
+        maxDurationSeconds: clampMaxDuration(body.maxDurationSeconds ?? 120),
+        maxParallelPlayers: clampMaxParallel(body.maxParallelPlayers ?? 2),
       },
       players: [],
       games: [],
@@ -1422,28 +1672,50 @@ async function routeRequest(req: Request): Promise<Response> {
       return jsonResponse({ ok: true, activeEventId: ev.id });
     }
 
-    // PUT /api/events/:id/settings
-    if (method === "PUT" && sub === "settings") {
+    // PUT /api/events/:id or PUT /api/events/:id/settings (Edit event name & all parameters)
+    if (method === "PUT" && (sub === "" || sub === "settings")) {
       let body: {
+        name?: string;
         powerTier?: number;
         machineNote?: string;
         stylePreset?: string;
         themeNote?: string;
+        maxDurationSeconds?: number;
+        maxParallelPlayers?: number;
       };
       try {
         body = await req.json();
       } catch {
         return errorResponse("Invalid JSON body");
       }
+      if (typeof body.name === "string") {
+        const trimmedName = body.name.trim().slice(0, 64);
+        if (!trimmedName) return errorResponse("Event name cannot be empty");
+        ev.name = trimmedName;
+      }
       const stylePreset =
         typeof body.stylePreset === "string" && STYLE_PRESETS[body.stylePreset]
           ? body.stylePreset
-          : "freeform";
+          : body.stylePreset === "freeform"
+          ? "freeform"
+          : (ev.settings?.stylePreset || "freeform");
       ev.settings = {
         powerTier: clampPowerTier(body.powerTier ?? ev.settings?.powerTier ?? 2),
-        machineNote: String(body.machineNote || "").trim().slice(0, 160),
+        machineNote:
+          body.machineNote !== undefined
+            ? String(body.machineNote || "").trim().slice(0, 160)
+            : (ev.settings?.machineNote || ""),
         stylePreset,
-        themeNote: String(body.themeNote || "").trim().slice(0, 160),
+        themeNote:
+          body.themeNote !== undefined
+            ? String(body.themeNote || "").trim().slice(0, 160)
+            : (ev.settings?.themeNote || ""),
+        maxDurationSeconds: clampMaxDuration(
+          body.maxDurationSeconds ?? ev.settings?.maxDurationSeconds ?? 120
+        ),
+        maxParallelPlayers: clampMaxParallel(
+          body.maxParallelPlayers ?? ev.settings?.maxParallelPlayers ?? 2
+        ),
       };
       await saveEvent(ev);
       broadcastUpdate("event-settings", ev.id);
@@ -1626,8 +1898,9 @@ async function routeRequest(req: Request): Promise<Response> {
           }
           const remaining = m.playerIds.filter((id) => id !== pid);
           const game = ev.games.find((g) => g.id === m.gameId);
+          const range = game ? normalizePlayerRange(game.playerMode, game.minPlayers, game.maxPlayers) : { minPlayers: 1 };
           if (remaining.length === 0) continue;
-          if (game && game.playerMode === "2P" && remaining.length < 2) continue;
+          if (remaining.length < range.minPlayers) continue;
           cleaned.push({ ...m, playerIds: remaining });
         }
         ev.tournament.matches = cleaned;
@@ -1642,7 +1915,9 @@ async function routeRequest(req: Request): Promise<Response> {
     if (method === "POST" && sub === "games") {
       let title = "";
       let author = "";
-      let playerMode: "1P" | "2P" | "1-2P" = "1-2P";
+      let rawPlayerMode = "";
+      let rawMinP: unknown = undefined;
+      let rawMaxP: unknown = undefined;
       let htmlContent = "";
 
       const ct = req.headers.get("content-type") || "";
@@ -1655,8 +1930,9 @@ async function routeRequest(req: Request): Promise<Response> {
         }
         title = String(form.get("title") || "").trim();
         author = String(form.get("author") || "").trim();
-        const pm = String(form.get("playerMode") || "1-2P").trim();
-        if (pm === "1P" || pm === "2P" || pm === "1-2P") playerMode = pm;
+        rawPlayerMode = String(form.get("playerMode") || "").trim();
+        if (form.get("minPlayers")) rawMinP = form.get("minPlayers");
+        if (form.get("maxPlayers")) rawMaxP = form.get("maxPlayers");
 
         const file = form.get("file");
         if (!file || typeof file === "string") {
@@ -1671,7 +1947,14 @@ async function routeRequest(req: Request): Promise<Response> {
         }
         htmlContent = await file.text();
       } else {
-        let body: { title?: string; author?: string; playerMode?: string; html?: string };
+        let body: {
+          title?: string;
+          author?: string;
+          playerMode?: string;
+          minPlayers?: number;
+          maxPlayers?: number;
+          html?: string;
+        };
         try {
           body = await req.json();
         } catch {
@@ -1679,17 +1962,31 @@ async function routeRequest(req: Request): Promise<Response> {
         }
         title = String(body.title || "").trim();
         author = String(body.author || "").trim();
-        const pm = String(body.playerMode || "1-2P").trim();
-        if (pm === "1P" || pm === "2P" || pm === "1-2P") playerMode = pm;
+        rawPlayerMode = String(body.playerMode || "").trim();
+        rawMinP = body.minPlayers;
+        rawMaxP = body.maxPlayers;
         htmlContent = String(body.html || "");
         if (htmlContent.length > 15 * 1024 * 1024) {
           return errorResponse("Game file exceeds 15 MB limit");
         }
       }
 
+      if (!htmlContent.trim()) return errorResponse("HTML file content is empty");
+
+      // Auto-detect metadata from <meta name="slop:*"> if omitted
+      const detected = extractGameMetaFromHtml(htmlContent);
+      if (!title && detected.title) title = detected.title;
+      if (!author && detected.author) author = detected.author;
+      if (!rawPlayerMode && rawMinP === undefined && rawMaxP === undefined && detected.playerMode) {
+        rawPlayerMode = detected.playerMode;
+        rawMinP = detected.minPlayers;
+        rawMaxP = detected.maxPlayers;
+      }
+
       if (!title) return errorResponse("Game title is required");
       if (!author) author = "Anonymous";
-      if (!htmlContent.trim()) return errorResponse("HTML file content is empty");
+
+      const range = normalizePlayerRange(rawPlayerMode || "1-2P", rawMinP, rawMaxP);
 
       let baseGameId = slugify(title, "game");
       let gameId = baseGameId;
@@ -1706,7 +2003,9 @@ async function routeRequest(req: Request): Promise<Response> {
         id: gameId,
         title: title.slice(0, 64),
         author: author.slice(0, 40),
-        playerMode,
+        playerMode: range.playerMode,
+        minPlayers: range.minPlayers,
+        maxPlayers: range.maxPlayers,
         file: fileName,
         uploadedAt: new Date().toISOString(),
       };
@@ -1758,7 +2057,8 @@ async function routeRequest(req: Request): Promise<Response> {
       const ct = req.headers.get("content-type") || "";
       let nextTitle = target.title;
       let nextAuthor = target.author;
-      let nextMode = target.playerMode;
+      const curRange = normalizePlayerRange(target.playerMode, target.minPlayers, target.maxPlayers);
+      let nextRange = curRange;
       let nextHtml: string | null = null;
 
       if (ct.includes("multipart/form-data")) {
@@ -1771,9 +2071,13 @@ async function routeRequest(req: Request): Promise<Response> {
         const t = String(form.get("title") || "").trim();
         const a = String(form.get("author") || "").trim();
         const pm = String(form.get("playerMode") || "").trim();
+        const minP = form.get("minPlayers");
+        const maxP = form.get("maxPlayers");
         if (t) nextTitle = t.slice(0, 64);
         if (a) nextAuthor = a.slice(0, 40);
-        if (pm === "1P" || pm === "2P" || pm === "1-2P") nextMode = pm;
+        if (pm || minP || maxP) {
+          nextRange = normalizePlayerRange(pm || target.playerMode, minP ?? undefined, maxP ?? undefined);
+        }
 
         const file = form.get("file");
         if (file && typeof file !== "string" && file.size > 0) {
@@ -1787,7 +2091,14 @@ async function routeRequest(req: Request): Promise<Response> {
           nextHtml = await file.text();
         }
       } else {
-        let body: { title?: string; author?: string; playerMode?: string; html?: string };
+        let body: {
+          title?: string;
+          author?: string;
+          playerMode?: string;
+          minPlayers?: number;
+          maxPlayers?: number;
+          html?: string;
+        };
         try {
           body = await req.json();
         } catch {
@@ -1799,8 +2110,12 @@ async function routeRequest(req: Request): Promise<Response> {
         if (typeof body.author === "string" && body.author.trim()) {
           nextAuthor = body.author.trim().slice(0, 40);
         }
-        if (body.playerMode === "1P" || body.playerMode === "2P" || body.playerMode === "1-2P") {
-          nextMode = body.playerMode;
+        if (body.playerMode || body.minPlayers !== undefined || body.maxPlayers !== undefined) {
+          nextRange = normalizePlayerRange(
+            body.playerMode || target.playerMode,
+            body.minPlayers,
+            body.maxPlayers
+          );
         }
         if (typeof body.html === "string" && body.html.trim()) {
           nextHtml = body.html;
@@ -1809,7 +2124,9 @@ async function routeRequest(req: Request): Promise<Response> {
 
       target.title = nextTitle;
       target.author = nextAuthor;
-      target.playerMode = nextMode;
+      target.playerMode = nextRange.playerMode;
+      target.minPlayers = nextRange.minPlayers;
+      target.maxPlayers = nextRange.maxPlayers;
 
       if (nextHtml !== null) {
         await Deno.mkdir(gamesDir(ev.id), { recursive: true });
@@ -2131,25 +2448,94 @@ async function routeRequest(req: Request): Promise<Response> {
 // ============================================================
 // Startup
 // ============================================================
+function openUrlInBrowser(url: string): void {
+  try {
+    if (Deno.build.os === "windows") {
+      new Deno.Command("cmd", {
+        args: ["/c", "start", "", url],
+        stdout: "null",
+        stderr: "null",
+      }).spawn();
+    } else if (Deno.build.os === "darwin") {
+      new Deno.Command("open", {
+        args: [url],
+        stdout: "null",
+        stderr: "null",
+      }).spawn();
+    } else if (safeEnvGet("DISPLAY") || safeEnvGet("WAYLAND_DISPLAY")) {
+      new Deno.Command("xdg-open", {
+        args: [url],
+        stdout: "null",
+        stderr: "null",
+      }).spawn();
+    }
+  } catch {
+    // Non-fatal on headless machines or when browser opener is unavailable
+  }
+}
+
 if (import.meta.main) {
+  if (CLI.showHelp) {
+    console.log(`Slopathlon — Local couch-gaming tournament server
+
+Usage:
+  slopathlon [options]
+
+Options:
+  -p, --port <number>     Port to listen on (default: 8000, or PORT env)
+      --host <address>    Bind address (default: 0.0.0.0, or HOST env)
+      --data-dir <path>   Folder to store events, games & scores (or SLOPATHLON_DATA_DIR env)
+      --no-browser        Do not automatically open the TV Launcher in a browser
+      --open              Automatically open the TV Launcher in a browser
+  -h, --help              Show this help message
+`);
+    Deno.exit(0);
+  }
+
   await ensureSeededDemoEvent();
   const lanUrls = getLanUrls(PORT);
-  console.log(`\n🕹️  SLOPATHLON SERVER RUNNING`);
-  console.log(`   TV Launcher:   http://localhost:${PORT}/`);
-  for (const u of lanUrls) {
-    console.log(`   Upload Portal: ${u}/upload`);
-  }
-  console.log("");
+  const tvUrl = `http://localhost:${PORT}/`;
+  const envNoBrowser = ["1", "true", "yes"].includes((safeEnvGet("NO_BROWSER") || "").toLowerCase());
+  const shouldOpenBrowser = !CLI.noBrowser && !envNoBrowser && (IS_STANDALONE || CLI.openBrowser);
 
-  Deno.serve(
-    {
-      port: PORT,
-      hostname: HOST,
-      onError(err) {
-        console.error("[Slopathlon HTTP Error]", err);
-        return errorResponse("Internal server error", 500);
+  try {
+    Deno.serve(
+      {
+        port: PORT,
+        hostname: HOST,
+        onListen() {
+          console.log(`\n🕹️  SLOPATHLON SERVER RUNNING`);
+          console.log(`   TV Launcher:   ${tvUrl}`);
+          for (const u of lanUrls) {
+            console.log(`   Upload Portal: ${u}/upload`);
+          }
+          console.log(`   Data Folder:   ${DATA_DIR}`);
+          console.log(`   Press Ctrl+C to stop.\n`);
+          if (shouldOpenBrowser) {
+            openUrlInBrowser(tvUrl);
+          }
+        },
+        onError(err) {
+          console.error("[Slopathlon HTTP Error]", err);
+          return errorResponse("Internal server error", 500);
+        },
       },
-    },
-    handleRequest
-  );
+      handleRequest
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`\n❌ Could not start Slopathlon on ${HOST}:${PORT}: ${msg}`);
+    if (err instanceof Deno.errors.AddrInUse) {
+      console.error(`   Port ${PORT} is already in use — Slopathlon may already be running at ${tvUrl}`);
+      console.error(`   Or start on another port with: --port ${PORT + 1}\n`);
+    }
+    if (IS_STANDALONE && Deno.build.os === "windows") {
+      try {
+        prompt("Press Enter to close...");
+      } catch {
+        // non-interactive stdin
+      }
+    }
+    Deno.exit(1);
+  }
 }
