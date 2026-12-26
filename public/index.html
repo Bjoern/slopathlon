@@ -269,6 +269,7 @@
         </div>
 
         <div class="launch-right">
+          <div id="launch-game-rating" class="launch-game-rating hidden"></div>
           <h3>GAME HIGH SCORES</h3>
           <div id="launch-game-scores" class="mini-scores"></div>
         </div>
@@ -612,6 +613,18 @@
         <div id="result-summary" class="result-summary"></div>
         <div id="result-scores" class="result-scores"></div>
 
+        <!-- POST-MATCH 1-5 STAR VOTING (Official Runs & Tournament Matches) -->
+        <div id="result-vote-section" class="result-vote-section hidden">
+          <div class="result-vote-head">
+            <span class="result-vote-title">⭐ RATE THIS GAME!</span>
+            <span id="result-vote-hint" class="result-vote-hint">◀ ▶ Pick Stars · Press A to Lock In · X to Skip</span>
+          </div>
+          <div id="result-vote-cards" class="result-vote-cards"></div>
+          <div id="result-vote-actions" class="result-vote-actions">
+            <button id="btn-vote-skip" type="button" class="arcade-btn btn-ghost btn-xs">⏭ Skip Voting</button>
+          </div>
+        </div>
+
         <!-- Auto-advance bar shown during guided Olympics mode -->
         <div id="result-auto-wrap" class="result-auto-wrap hidden">
           <div id="result-auto-label" class="result-auto-label">Next match in 6s...</div>
@@ -653,16 +666,28 @@
   <div id="victory-screen" class="victory-screen hidden">
     <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
     <div class="victory-content">
-      <div class="victory-eyebrow">🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆</div>
+      <div class="victory-eyebrow" id="victory-eyebrow">🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆</div>
       <h1 id="victory-event-title" class="victory-title">TEST SLOPATHLON</h1>
 
-      <div id="podium-stage" class="podium-stage"></div>
+      <div id="victory-tabs" class="victory-tabs">
+        <button id="btn-victory-tab-players" type="button" class="arcade-btn btn-gold btn-sm victory-tab active" data-nav>🏆 Player Champions</button>
+        <button id="btn-victory-tab-games" type="button" class="arcade-btn btn-secondary btn-sm victory-tab" data-nav>⭐ Game of the Night</button>
+      </div>
 
-      <div id="bonus-callouts" class="bonus-callouts"></div>
+      <div id="victory-players-view" class="victory-view">
+        <div id="podium-stage" class="podium-stage"></div>
+        <div id="bonus-callouts" class="bonus-callouts"></div>
+      </div>
+
+      <div id="victory-games-view" class="victory-view hidden">
+        <div id="game-podium-stage" class="podium-stage game-podium-stage"></div>
+        <div id="game-ranking-list" class="game-ranking-list"></div>
+      </div>
 
       <div class="victory-actions">
+        <button id="btn-victory-switch" class="arcade-btn btn-cyan btn-lg" data-nav>⭐ Reveal Best Games →</button>
         <button id="btn-replay-fanfare" class="arcade-btn btn-magenta btn-lg" data-nav>🎵 Replay Fanfare</button>
-        <button id="btn-victory-export" class="arcade-btn btn-cyan btn-lg" data-nav>📦 Export Offline Page</button>
+        <button id="btn-victory-export" class="arcade-btn btn-secondary btn-lg" data-nav>📦 Export Offline Page</button>
         <button id="btn-victory-archive" class="arcade-btn btn-secondary btn-lg" data-nav>📥 Archive Event</button>
         <button id="btn-victory-close" class="arcade-btn btn-gold btn-lg" data-nav>🏠 Back to Launcher</button>
       </div>

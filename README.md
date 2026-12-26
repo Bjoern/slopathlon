@@ -70,7 +70,7 @@ deno task start
 - **On the TV / Host Machine:** Open `http://localhost:8000/` (F11 for fullscreen).
 - **On Guests' Laptops / Phones (same Wi-Fi):** Scan the QR code shown in the top-right of the TV (or click **`📋 Copy URL`**), or visit `http://<host-lan-ip>:8000/upload`.
 
-> On first run, Slopathlon automatically seeds a **"Test Slopathlon"** event with 2 sample players and 3 playable 1–2P demo games from `./demo-games/` (**Neon Meteor Dodge**, **Alpenblitz**, and **Figure Skating**) so you can test controllers, Practice vs. Official runs, uploads, and the Victory Podium immediately. Local runtime data in `./data/` is gitignored.
+> On first run, Slopathlon automatically seeds a **"Test Slopathlon"** event with 2 sample players and 2 playable 1–2P demo games from `./demo-games/` (**Alpenblitz** and **Figure Skating**) so you can test controllers, Practice vs. Official runs, uploads, and the Victory Podium immediately. Local runtime data in `./data/` is gitignored.
 
 ---
 

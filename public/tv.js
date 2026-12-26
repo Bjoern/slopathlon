@@ -121,9 +121,26 @@
     running: null, // { game, eventId, mode, players, lastRunId, lastResult, tournamentMatchId }
     hudTimer: null,
 
-    // Victory confetti animation
+    // Post-Match 1-5 Star Voting
+    vote: {
+      active: false,
+      skipped: false,
+      gameId: null,
+      eventId: null,
+      players: [], // [{ id, name, emoji, color, stars, locked, hadPrev, saving }]
+      prevPadLeft: [],
+      prevPadRight: [],
+      prevPadA: [],
+      prevPadB: [],
+      prevPadX: [],
+      nextRepeatAt: [],
+    },
+
+    // Victory confetti animation & two-part podium state
     confettiRaf: null,
     victoryTimers: [],
+    victoryTab: 'players',
+    victoryGamesRevealed: false,
   };
 
   // ============================================================
@@ -177,6 +194,15 @@
     readyP2: () => {
       playTone(523.25, 0.07, 'square', 0.07, 0);
       playTone(783.99, 0.11, 'square', 0.07, 0.06);
+    },
+    starTick: (stars) => {
+      const notes = [329.63, 392.0, 493.88, 587.33, 739.99];
+      const f = notes[Math.max(0, Math.min(4, (Number(stars) || 3) - 1))];
+      playTone(f, 0.06, 'triangle', 0.07);
+    },
+    voteLock: () => {
+      playTone(587.33, 0.06, 'square', 0.07, 0);
+      playTone(880.0, 0.12, 'square', 0.08, 0.06);
     },
     launchGo: () => {
       playTone(523.25, 0.08, 'square', 0.08, 0);
@@ -265,6 +291,20 @@
     if (!stage || stage.classList.contains('hidden')) return false;
     const blockers = ['game-runner', 'modal-host-menu', 'victory-screen'];
     return blockers.every((id) => document.getElementById(id).classList.contains('hidden'));
+  }
+
+  function isResultVotingActive() {
+    const resEl = document.getElementById('overlay-result');
+    if (!resEl || resEl.classList.contains('hidden')) return false;
+    const blockers = ['modal-host-menu', 'overlay-override'];
+    if (!blockers.every((id) => document.getElementById(id).classList.contains('hidden'))) {
+      return false;
+    }
+    return (
+      state.vote.active &&
+      !state.vote.skipped &&
+      state.vote.players.some((p) => !p.locked)
+    );
   }
 
   function getNavigables(container) {
@@ -519,6 +559,92 @@
       return;
     }
 
+    // Dedicated keyboard handling for Post-Match 1-5 Star Voting
+    if (isResultVotingActive()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        handleBack(true);
+        return;
+      }
+      const unlockedIndices = [];
+      state.vote.players.forEach((p, idx) => {
+        if (!p.locked) unlockedIndices.push(idx);
+      });
+      if (unlockedIndices.length === 0) return;
+
+      const firstUnlocked = unlockedIndices[0];
+      const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
+      const p1A = kb?.p1?.a || 'Space';
+      const p2A = kb?.p2?.a || 'Enter';
+
+      if (e.code === 'KeyS' || e.code === 'Tab') {
+        e.preventDefault();
+        skipResultVoting();
+        return;
+      }
+
+      const digitMatch = e.code.match(/^(?:Digit|Numpad)([1-5])$/);
+      if (digitMatch) {
+        e.preventDefault();
+        setPlayerVoteStars(firstUnlocked, Number(digitMatch[1]), false);
+        return;
+      }
+
+      if (e.code === 'Backspace') {
+        e.preventDefault();
+        for (let i = state.vote.players.length - 1; i >= 0; i--) {
+          if (state.vote.players[i].locked) {
+            togglePlayerVoteLock(i, false);
+            break;
+          }
+        }
+        return;
+      }
+
+      const multiUnlocked = state.vote.players.length >= 2 && !state.vote.players[0].locked && !state.vote.players[1].locked;
+
+      // P1 Left / Right / Lock (A / D / Space)
+      if (e.code === 'KeyA') {
+        e.preventDefault();
+        const idx = !state.vote.players[0].locked ? 0 : firstUnlocked;
+        adjustPlayerVoteStars(idx, -1);
+        return;
+      }
+      if (e.code === 'KeyD') {
+        e.preventDefault();
+        const idx = !state.vote.players[0].locked ? 0 : firstUnlocked;
+        adjustPlayerVoteStars(idx, 1);
+        return;
+      }
+      if (e.code === 'Space' || e.code === p1A) {
+        e.preventDefault();
+        const idx = !state.vote.players[0].locked ? 0 : firstUnlocked;
+        togglePlayerVoteLock(idx, true);
+        return;
+      }
+
+      // P2 (or active unlocked player) Left / Right / Lock (Arrows / Enter)
+      if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        const idx = multiUnlocked ? 1 : firstUnlocked;
+        adjustPlayerVoteStars(idx, -1);
+        return;
+      }
+      if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        const idx = multiUnlocked ? 1 : firstUnlocked;
+        adjustPlayerVoteStars(idx, 1);
+        return;
+      }
+      if (e.code === 'Enter' || e.code === p2A) {
+        e.preventDefault();
+        const idx = multiUnlocked ? 1 : firstUnlocked;
+        togglePlayerVoteLock(idx, true);
+        return;
+      }
+      return;
+    }
+
     const active = document.activeElement;
     const isSelect = active && active.tagName === 'SELECT';
     const isTyping =
@@ -695,6 +821,87 @@
         } else {
           state.olympics.prevPadA = [];
           state.olympics.prevPadB = [];
+        }
+      } else if (isResultVotingActive() && !document.getElementById('slop-keyconfig-overlay')) {
+        // Simultaneous per-controller 1-5 star voting (supports 1..8 controllers, with single-controller fallback)
+        if (connected.length > 0) {
+          const now = performance.now();
+          const voteCount = state.vote.players.length;
+          const nextLeft = [];
+          const nextRight = [];
+          const nextA = [];
+          const nextB = [];
+          const nextX = [];
+
+          for (let i = 0; i < connected.length && i < 8; i++) {
+            const p = connected[i];
+            const ax = p.axes[0] || 0;
+            const left = btnDown(p, 14) || ax < -0.5;
+            const right = btnDown(p, 15) || ax > 0.5;
+            const a = btnDown(p, 0);
+            const b = btnDown(p, 1);
+            const x = btnDown(p, 2);
+
+            nextLeft[i] = left;
+            nextRight[i] = right;
+            nextA[i] = a;
+            nextB[i] = b;
+            nextX[i] = x;
+
+            // Map controller i to its player slot, or fallback to first unlocked player when fewer controllers are connected
+            let targetSlot = i < voteCount ? i : -1;
+            if (targetSlot < 0 || (connected.length < voteCount && state.vote.players[targetSlot]?.locked)) {
+              targetSlot = state.vote.players.findIndex((vp) => !vp.locked);
+            }
+
+            if (x && !state.vote.prevPadX[i]) {
+              skipResultVoting();
+              break;
+            }
+
+            if (b && !state.vote.prevPadB[i]) {
+              if (i < voteCount && state.vote.players[i]?.locked) {
+                togglePlayerVoteLock(i, false);
+              } else if (connected.length < voteCount) {
+                for (let k = voteCount - 1; k >= 0; k--) {
+                  if (state.vote.players[k]?.locked) {
+                    togglePlayerVoteLock(k, false);
+                    break;
+                  }
+                }
+              }
+            }
+
+            if (targetSlot >= 0 && !state.vote.players[targetSlot]?.locked) {
+              if (left) {
+                if (!state.vote.prevPadLeft[i]) {
+                  adjustPlayerVoteStars(targetSlot, -1);
+                  state.vote.nextRepeatAt[i] = now + 280;
+                } else if (now >= (state.vote.nextRepeatAt[i] || 0)) {
+                  adjustPlayerVoteStars(targetSlot, -1);
+                  state.vote.nextRepeatAt[i] = now + 140;
+                }
+              } else if (right) {
+                if (!state.vote.prevPadRight[i]) {
+                  adjustPlayerVoteStars(targetSlot, 1);
+                  state.vote.nextRepeatAt[i] = now + 280;
+                } else if (now >= (state.vote.nextRepeatAt[i] || 0)) {
+                  adjustPlayerVoteStars(targetSlot, 1);
+                  state.vote.nextRepeatAt[i] = now + 140;
+                }
+              }
+
+              if (a && !state.vote.prevPadA[i]) {
+                togglePlayerVoteLock(targetSlot, true);
+              }
+            }
+          }
+
+          state.vote.prevPadLeft = nextLeft;
+          state.vote.prevPadRight = nextRight;
+          state.vote.prevPadA = nextA;
+          state.vote.prevPadB = nextB;
+          state.vote.prevPadX = nextX;
         }
       } else if (connected.length > 0 && !document.getElementById('slop-keyconfig-overlay')) {
         let dir = null;
@@ -1027,9 +1234,15 @@
 
         const gBoard = payload.perGame?.[game.id];
         const leader = gBoard?.rankings?.[0];
+        const rating = gBoard?.rating;
         const leaderHtml = leader
           ? `<div class="game-leader"><span>👑 ${escapeHtml(leader.emoji)} ${escapeHtml(leader.name)}</span><span>${formatNum(leader.bestScore)}</span></div>`
           : `<div class="game-leader unplayed"><span>Unplayed</span><span>Be #1!</span></div>`;
+
+        const ratingBadgeHtml =
+          rating && rating.voteCount > 0
+            ? `<span class="game-rating-badge" title="${rating.averageStars.toFixed(2)} / 5 from ${rating.voteCount} vote${rating.voteCount === 1 ? '' : 's'}">★ ${rating.averageStars.toFixed(1)}<small>(${rating.voteCount})</small></span>`
+            : '';
 
         const range = getGamePlayerRange(game);
         const modeClass =
@@ -1040,7 +1253,10 @@
         card.innerHTML = `
           <div class="game-card-top">
             <div class="game-title"><span class="game-drag-num" title="Drag to reorder">⋮⋮ #${idx + 1}</span> ${escapeHtml(game.title)}</div>
-            <span class="game-mode-badge ${modeClass}">${escapeHtml(range.playerMode)}</span>
+            <div class="game-card-badges">
+              ${ratingBadgeHtml}
+              <span class="game-mode-badge ${modeClass}">${escapeHtml(range.playerMode)}</span>
+            </div>
           </div>
           <div class="game-author">by ${escapeHtml(game.author)}</div>
           ${leaderHtml}
@@ -1668,8 +1884,14 @@
     state.hostMenuOrigin = null;
 
     if (origin === 'result' && !document.getElementById('overlay-result').classList.contains('hidden')) {
-      resumeResultAutoAdvance();
-      ensureFocus(document.getElementById('btn-result-next'));
+      if (isResultVotingActive()) {
+        state.vote.prevPadA = Array(8).fill(true);
+        state.vote.prevPadB = Array(8).fill(true);
+        state.vote.prevPadX = Array(8).fill(true);
+      } else {
+        resumeResultAutoAdvance();
+        ensureFocus(document.getElementById('btn-result-next'));
+      }
     } else if (origin === 'abort' && !document.getElementById('overlay-abort').classList.contains('hidden')) {
       ensureFocus(document.getElementById('btn-resume-game'));
     } else if (origin === 'ready' && !document.getElementById('olympics-stage').classList.contains('hidden')) {
@@ -2366,6 +2588,29 @@
     const enoughPlayers = uniqueCount === state.officialPlayerCount && state.officialPlayerCount >= 1;
     launchBtn.disabled = isArchived || !enoughPlayers;
 
+    // Game Community Star Rating
+    const ratingEl = document.getElementById('launch-game-rating');
+    const gRating = state.eventPayload?.perGame?.[game.id]?.rating;
+    if (ratingEl) {
+      if (gRating && gRating.voteCount > 0) {
+        const votersHtml = (gRating.votes || [])
+          .map((v) => `<span class="launch-voter-pill" title="${escapeAttr(v.name)}: ${v.stars}/5">${escapeHtml(v.emoji)} ${v.stars}★</span>`)
+          .join('');
+        ratingEl.innerHTML = `
+          <div class="launch-rating-top">
+            <span class="launch-rating-stars">${renderStarsText(gRating.averageStars)}</span>
+            <span class="launch-rating-avg">${gRating.averageStars.toFixed(1)} / 5</span>
+            <span class="launch-rating-cnt">(${gRating.voteCount} vote${gRating.voteCount === 1 ? '' : 's'})</span>
+          </div>
+          <div class="launch-rating-voters">${votersHtml}</div>
+        `;
+        ratingEl.classList.remove('hidden');
+      } else {
+        ratingEl.classList.add('hidden');
+        ratingEl.innerHTML = '';
+      }
+    }
+
     // Mini High Scores for this game
     const scoresEl = document.getElementById('launch-game-scores');
     scoresEl.innerHTML = '';
@@ -2524,6 +2769,7 @@
 
   function stopIframeSilently() {
     clearResultAutoAdvance();
+    resetResultVoting();
     const frame = document.getElementById('game-frame');
     frame.removeAttribute('srcdoc');
     frame.src = 'about:blank';
@@ -2693,6 +2939,278 @@
     }
   }
 
+  // ============================================================
+  // Post-Match 1-5 Star Voting Engine
+  // ============================================================
+  const STAR_LABELS = ['', 'Meh', 'Okay', 'Fun!', 'Awesome!', 'Banger!'];
+
+  function renderStarsText(avg) {
+    const rounded = Math.round(Number(avg) || 0);
+    let out = '';
+    for (let i = 1; i <= 5; i++) {
+      out += i <= rounded ? '★' : '☆';
+    }
+    return out;
+  }
+
+  function resetResultVoting() {
+    state.vote.active = false;
+    state.vote.skipped = false;
+    state.vote.gameId = null;
+    state.vote.eventId = null;
+    state.vote.players = [];
+    const sec = document.getElementById('result-vote-section');
+    if (sec) sec.classList.add('hidden');
+  }
+
+  function initResultVoting(run, preserveExisting) {
+    const sec = document.getElementById('result-vote-section');
+    if (!sec) return;
+    if (!run || run.mode !== 'official' || !run.players || run.players.length === 0) {
+      resetResultVoting();
+      return;
+    }
+
+    const canPreserve =
+      preserveExisting &&
+      state.vote.active &&
+      state.vote.gameId === run.game.id &&
+      state.vote.eventId === run.eventId &&
+      state.vote.players.length === run.players.length;
+
+    if (!canPreserve) {
+      const existingVotes = state.eventPayload?.perGame?.[run.game.id]?.rating?.votes || [];
+      const prevByPlayer = new Map(existingVotes.map((v) => [v.playerId, v.stars]));
+
+      state.vote.active = true;
+      state.vote.skipped = false;
+      state.vote.gameId = run.game.id;
+      state.vote.eventId = run.eventId;
+      state.vote.players = run.players.map((p) => {
+        const prev = prevByPlayer.get(p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          emoji: p.emoji,
+          color: p.color,
+          stars: prev ? Math.max(1, Math.min(5, Math.round(prev))) : 3,
+          locked: false,
+          hadPrev: Boolean(prev),
+          saving: false,
+        };
+      });
+    }
+
+    // Prevent held buttons from the ending game from immediately locking a vote
+    state.vote.prevPadLeft = Array(8).fill(true);
+    state.vote.prevPadRight = Array(8).fill(true);
+    state.vote.prevPadA = Array(8).fill(true);
+    state.vote.prevPadB = Array(8).fill(true);
+    state.vote.prevPadX = Array(8).fill(true);
+    state.vote.nextRepeatAt = Array(8).fill(0);
+
+    sec.classList.remove('hidden');
+    renderResultVoting();
+  }
+
+  function renderResultVoting() {
+    const sec = document.getElementById('result-vote-section');
+    const cardsEl = document.getElementById('result-vote-cards');
+    const hintEl = document.getElementById('result-vote-hint');
+    const skipBtn = document.getElementById('btn-vote-skip');
+    if (!sec || !cardsEl) return;
+
+    const allLocked = state.vote.players.length > 0 && state.vote.players.every((p) => p.locked);
+    const doneVoting = allLocked || state.vote.skipped;
+
+    if (allLocked) {
+      hintEl.textContent = '✅ All votes locked in! (Click any star to tweak)';
+    } else if (state.vote.skipped) {
+      hintEl.textContent = 'Voting skipped (Click any star to still cast a vote)';
+    } else if (state.vote.players.length > 1) {
+      hintEl.textContent = '◀ ▶ Pick Stars · A / Space / Enter to Lock In · X / S to Skip';
+    } else {
+      hintEl.textContent = '◀ ▶ or 1-5 Pick Stars · Press A / Space to Lock In · X / S to Skip';
+    }
+
+    if (skipBtn) {
+      skipBtn.classList.toggle('hidden', doneVoting);
+    }
+
+    cardsEl.innerHTML = '';
+    const firstUnlockedIdx = state.vote.players.findIndex((p) => !p.locked);
+
+    state.vote.players.forEach((vp, idx) => {
+      const card = document.createElement('div');
+      card.className = `vote-player-card${vp.locked ? ' is-locked' : ''}${!doneVoting && idx === firstUnlockedIdx ? ' is-active-turn' : ''}`;
+
+      const slotHint =
+        state.vote.players.length > 1
+          ? idx === 0
+            ? 'P1 · A/D + Space'
+            : idx === 1
+            ? 'P2 · ◀/▶ + Enter'
+            : `P${idx + 1} · Pad ${idx + 1}`
+          : '◀ / ▶ + A';
+
+      const starsHtml = [1, 2, 3, 4, 5]
+        .map((n) => {
+          const filled = n <= vp.stars;
+          return `<button type="button" class="vote-star-btn${filled ? ' filled' : ''}${n === vp.stars ? ' current' : ''}" data-star="${n}" title="Rate ${n} star${n === 1 ? '' : 's'} (${STAR_LABELS[n]})">★</button>`;
+        })
+        .join('');
+
+      const statusText = vp.locked
+        ? `✅ VOTED ${vp.stars}/5 · ${STAR_LABELS[vp.stars]}`
+        : `${vp.stars}/5 · ${STAR_LABELS[vp.stars]}${vp.hadPrev ? ' (Prev)' : ''}`;
+
+      card.innerHTML = `
+        <div class="vote-player-top">
+          <span class="avatar-circle vote-avatar" style="border-color:${escapeAttr(vp.color)}">${escapeHtml(vp.emoji)}</span>
+          <div class="vote-player-meta">
+            <div class="vote-player-name">${escapeHtml(vp.name)}</div>
+            <div class="vote-player-ctrl">${escapeHtml(slotHint)}</div>
+          </div>
+          <button type="button" class="arcade-btn btn-xs ${vp.locked ? 'btn-secondary' : 'btn-gold'} vote-lock-btn">
+            ${vp.locked ? '✏️ Edit' : '✓ Lock'}
+          </button>
+        </div>
+        <div class="vote-stars-row">${starsHtml}</div>
+        <div class="vote-status-line">${escapeHtml(statusText)}</div>
+      `;
+
+      card.querySelectorAll('.vote-star-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const n = Number(btn.getAttribute('data-star'));
+          setPlayerVoteStars(idx, n, true);
+        });
+      });
+
+      card.querySelector('.vote-lock-btn').addEventListener('click', () => {
+        togglePlayerVoteLock(idx, !vp.locked);
+      });
+
+      cardsEl.appendChild(card);
+    });
+  }
+
+  function adjustPlayerVoteStars(slotIdx, delta) {
+    const vp = state.vote.players[slotIdx];
+    if (!vp) return;
+    const next = Math.max(1, Math.min(5, vp.stars + delta));
+    if (next === vp.stars) {
+      sfx.starTick(next);
+      return;
+    }
+    vp.stars = next;
+    sfx.starTick(next);
+    renderResultVoting();
+  }
+
+  function setPlayerVoteStars(slotIdx, stars, lockImmediately) {
+    const vp = state.vote.players[slotIdx];
+    if (!vp) return;
+    const clamped = Math.max(1, Math.min(5, Math.round(Number(stars) || 3)));
+    vp.stars = clamped;
+    if (lockImmediately) {
+      vp.locked = true;
+      sfx.voteLock();
+      renderResultVoting();
+      savePlayerVote(slotIdx);
+      checkAllVotesFinished();
+    } else {
+      sfx.starTick(clamped);
+      renderResultVoting();
+    }
+  }
+
+  function togglePlayerVoteLock(slotIdx, lock) {
+    const vp = state.vote.players[slotIdx];
+    if (!vp) return;
+    vp.locked = Boolean(lock);
+    if (vp.locked) {
+      sfx.voteLock();
+      renderResultVoting();
+      savePlayerVote(slotIdx);
+      checkAllVotesFinished();
+    } else {
+      sfx.back();
+      pauseResultAutoAdvance();
+      updateResultAutoLabelForVoting();
+      renderResultVoting();
+    }
+  }
+
+  async function savePlayerVote(slotIdx) {
+    const vp = state.vote.players[slotIdx];
+    if (!vp || !state.vote.eventId || !state.vote.gameId) return;
+    vp.saving = true;
+    try {
+      const res = await api(`/api/events/${encodeURIComponent(state.vote.eventId)}/ratings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          gameId: state.vote.gameId,
+          ratings: [{ playerId: vp.id, stars: vp.stars }],
+        }),
+      });
+      if (state.eventPayload && state.eventPayload.event?.id === state.vote.eventId) {
+        state.eventPayload.perGame = res.perGame;
+        state.eventPayload.gameRankings = res.gameRankings;
+        state.eventPayload.bonusAwards = res.bonusAwards;
+        state.eventPayload.totalVotes = res.totalVotes;
+        renderDashboard();
+      }
+    } catch (err) {
+      showToast(`Could not save rating: ${err.message}`);
+    } finally {
+      vp.saving = false;
+    }
+  }
+
+  function updateResultAutoLabelForVoting() {
+    const isOlympics = Boolean(state.running?.tournamentMatchId && state.eventPayload?.event?.tournament);
+    if (!isOlympics) return;
+    const labelEl = document.getElementById('result-auto-label');
+    const fillEl = document.getElementById('result-auto-fill');
+    if (labelEl) {
+      labelEl.textContent = '⭐ Cast your star votes above to advance (or press Skip / Continue)';
+    }
+    if (fillEl) {
+      fillEl.style.width = '100%';
+    }
+  }
+
+  function finishVotingPhase(autoMs) {
+    padNav.prevA = true; // Prevent the vote-lock A press from double-activating a button on the same frame
+    padNav.prevB = true;
+    const isOlympics = Boolean(state.running?.tournamentMatchId && state.eventPayload?.event?.tournament);
+    if (isOlympics) {
+      startResultAutoAdvance(autoMs);
+      ensureFocus(document.getElementById('btn-result-next'));
+    } else {
+      ensureFocus(document.getElementById('btn-result-done'));
+    }
+  }
+
+  function checkAllVotesFinished() {
+    if (!state.vote.active) return;
+    const allLocked = state.vote.players.length > 0 && state.vote.players.every((p) => p.locked);
+    if (allLocked) {
+      sfx.notify();
+      renderResultVoting();
+      finishVotingPhase(3000);
+    }
+  }
+
+  function skipResultVoting() {
+    if (!state.vote.active || state.vote.skipped) return;
+    state.vote.skipped = true;
+    sfx.back();
+    renderResultVoting();
+    finishVotingPhase(3500);
+  }
+
   function showResultOverlay(run, rawScores, winnerIndex, summary, wasOverride) {
     sfx.notify();
     clearResultAutoAdvance();
@@ -2754,6 +3272,13 @@
       }
     }
 
+    // Initialize 1-5 star voting for official runs (Tournament & standalone Official)
+    initResultVoting(run, Boolean(wasOverride));
+    const votingPending =
+      state.vote.active &&
+      !state.vote.skipped &&
+      state.vote.players.some((p) => !p.locked);
+
     const isOlympics = Boolean(run.tournamentMatchId && state.eventPayload?.event?.tournament);
     const nextBtn = document.getElementById('btn-result-next');
     const againBtn = document.getElementById('btn-result-again');
@@ -2762,7 +3287,7 @@
     const autoWrap = document.getElementById('result-auto-wrap');
 
     if (isOlympics) {
-      // Guided Olympics mode: auto-advance with NO quit/replay buttons exposed to kids!
+      // Guided Olympics mode: wait for star votes before auto-advancing
       const t = state.eventPayload.event.tournament;
       againBtn.classList.add('hidden');
       overrideBtn.classList.add('hidden');
@@ -2770,7 +3295,11 @@
       nextBtn.classList.remove('hidden');
       autoWrap.classList.remove('hidden');
       nextBtn.textContent = t.status === 'finished' ? '🏆 Go to Victory Podium' : '▶ Next Players Now';
-      startResultAutoAdvance(6000);
+      if (votingPending) {
+        updateResultAutoLabelForVoting();
+      } else {
+        startResultAutoAdvance(3500);
+      }
     } else {
       againBtn.classList.remove('hidden');
       overrideBtn.classList.toggle('hidden', run.mode !== 'official');
@@ -2782,7 +3311,14 @@
     document.getElementById('overlay-abort').classList.add('hidden');
     document.getElementById('overlay-override').classList.add('hidden');
     document.getElementById('overlay-result').classList.remove('hidden');
-    ensureFocus(isOlympics ? nextBtn : doneBtn);
+    if (votingPending) {
+      if (currentFocus) {
+        currentFocus.classList.remove('tv-focused');
+        currentFocus = null;
+      }
+    } else {
+      ensureFocus(isOlympics ? nextBtn : doneBtn);
+    }
   }
 
   function openOverrideOverlay() {
@@ -2820,11 +3356,14 @@
     document.getElementById('overlay-override').classList.add('hidden');
     if (
       !document.getElementById('overlay-result').classList.contains('hidden') &&
-      state.running?.tournamentMatchId
+      state.running?.tournamentMatchId &&
+      !isResultVotingActive()
     ) {
       resumeResultAutoAdvance();
     }
-    ensureFocus();
+    if (!isResultVotingActive()) {
+      ensureFocus();
+    }
   }
 
   async function saveJudgeOverride() {
@@ -3164,19 +3703,210 @@
   }
 
   // ============================================================
-  // Animated Victory Podium + Confetti + 8-Bit Fanfare
+  // Animated Two-Part Victory Podium (Players + Game of the Night)
   // ============================================================
+  function buildGameVictoryView(payload) {
+    const gameRankings = payload.gameRankings || [];
+    const rated = gameRankings.filter((g) => g.voteCount > 0);
+    const stage = document.getElementById('game-podium-stage');
+    const listEl = document.getElementById('game-ranking-list');
+    stage.innerHTML = '';
+    listEl.innerHTML = '';
+
+    const colByPlace = {};
+    if (rated.length === 0) {
+      stage.innerHTML = `<div class="empty-state" style="max-width:640px">No games have been rated yet!<br/><span style="font-size:16px;color:var(--muted)">Play Official matches and cast 1–5 star votes to crown the Game of the Night.</span></div>`;
+    } else {
+      const top3 = [
+        { place: 2, entry: rated[1] || null },
+        { place: 1, entry: rated[0] || null },
+        { place: 3, entry: rated[2] || null },
+      ];
+      for (const slot of top3) {
+        if (!slot.entry) continue;
+        const g = slot.entry;
+        const col = document.createElement('div');
+        col.className = `podium-col game-podium-col place-${slot.place}`;
+        col.innerHTML = `
+          <div class="podium-player">
+            ${slot.place === 1 ? '<div class="podium-crown">👑</div>' : ''}
+            <div class="game-podium-badge">
+              <span class="game-podium-avg" data-target-stars="${(g.averageStars || 0).toFixed(2)}">0.0 ★</span>
+              <span class="game-podium-stars">${renderStarsText(g.averageStars)}</span>
+            </div>
+            <div class="podium-name game-podium-title">${escapeHtml(g.gameTitle)}</div>
+            <div class="game-podium-author">by ${escapeHtml(g.author)} · ${g.voteCount} vote${g.voteCount === 1 ? '' : 's'}</div>
+          </div>
+          <div class="podium-pillar">#${slot.place}</div>
+        `;
+        stage.appendChild(col);
+        colByPlace[slot.place] = col;
+      }
+    }
+
+    // Full Game Ranking List (all games: rated first, then unrated)
+    if (gameRankings.length > 0) {
+      gameRankings.forEach((g) => {
+        const row = document.createElement('div');
+        row.className = `game-rank-row${g.rank === 1 ? ' rank-1' : g.rank === 2 ? ' rank-2' : g.rank === 3 ? ' rank-3' : ''}${g.voteCount === 0 ? ' unrated' : ''}`;
+        const medal =
+          g.rank === 1
+            ? '🥇'
+            : g.rank === 2
+            ? '🥈'
+            : g.rank === 3
+            ? '🥉'
+            : g.rank
+            ? `#${g.rank}`
+            : '—';
+        const voterPills = (g.votes || [])
+          .map((v) => `<span class="gr-voter" title="${escapeAttr(v.name)}: ${v.stars}/5">${escapeHtml(v.emoji)}${v.stars}★</span>`)
+          .join('');
+        const ratingCol =
+          g.voteCount > 0
+            ? `<div class="gr-rating"><span class="gr-stars">${renderStarsText(g.averageStars)}</span><span class="gr-avg">${(g.averageStars || 0).toFixed(1)}</span><span class="gr-votes">(${g.voteCount})</span></div>`
+            : `<div class="gr-rating unrated">Unrated</div>`;
+
+        row.innerHTML = `
+          <div class="gr-rank">${medal}</div>
+          <div class="gr-info">
+            <div class="gr-title">${escapeHtml(g.gameTitle)} <span class="gr-author">by ${escapeHtml(g.author)}</span></div>
+            ${voterPills ? `<div class="gr-voters">${voterPills}</div>` : ''}
+          </div>
+          ${ratingCol}
+        `;
+        listEl.appendChild(row);
+      });
+    }
+
+    return { colByPlace, ratedCount: rated.length };
+  }
+
+  function revealGamePodium(colByPlace, ratedCount) {
+    clearVictoryTimers();
+    if (ratedCount === 0) return;
+
+    const revealOrder = [
+      { place: 3, delay: 200 },
+      { place: 2, delay: 650 },
+      { place: 1, delay: 1150 },
+    ];
+    if (ratedCount === 1 && colByPlace[1]) {
+      state.victoryTimers.push(
+        setTimeout(() => {
+          colByPlace[1].classList.add('revealed');
+          animateStars(colByPlace[1].querySelector('.game-podium-avg'));
+          sfx.fanfare();
+          burstConfetti();
+        }, 200)
+      );
+      return;
+    }
+
+    for (const step of revealOrder) {
+      const col = colByPlace[step.place];
+      if (!col) continue;
+      const t = setTimeout(() => {
+        col.classList.add('revealed');
+        animateStars(col.querySelector('.game-podium-avg'));
+        if (step.place === 1) {
+          sfx.fanfare();
+          burstConfetti();
+        } else {
+          playTone(step.place === 3 ? 392 : 494, 0.14, 'square', 0.08);
+        }
+      }, step.delay);
+      state.victoryTimers.push(t);
+    }
+  }
+
+  function setVictoryTab(tab) {
+    const payload = state.eventPayload;
+    if (!payload) return;
+    state.victoryTab = tab === 'games' ? 'games' : 'players';
+
+    const isGames = state.victoryTab === 'games';
+    document.getElementById('victory-players-view').classList.toggle('hidden', isGames);
+    document.getElementById('victory-games-view').classList.toggle('hidden', !isGames);
+
+    const tabP = document.getElementById('btn-victory-tab-players');
+    const tabG = document.getElementById('btn-victory-tab-games');
+    tabP.classList.toggle('active', !isGames);
+    tabP.classList.toggle('btn-gold', !isGames);
+    tabP.classList.toggle('btn-secondary', isGames);
+    tabG.classList.toggle('active', isGames);
+    tabG.classList.toggle('btn-gold', isGames);
+    tabG.classList.toggle('btn-secondary', !isGames);
+
+    const eyebrow = document.getElementById('victory-eyebrow');
+    if (eyebrow) {
+      eyebrow.textContent = isGames
+        ? '⭐ SLOPATHLON GAME OF THE NIGHT AWARDS ⭐'
+        : '🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆';
+    }
+
+    const switchBtn = document.getElementById('btn-victory-switch');
+    if (switchBtn) {
+      switchBtn.textContent = isGames ? '← 🏆 Player Champions' : '⭐ Reveal Best Games →';
+    }
+
+    if (isGames) {
+      const { colByPlace, ratedCount } = buildGameVictoryView(payload);
+      if (!state.victoryGamesRevealed) {
+        state.victoryGamesRevealed = true;
+        revealGamePodium(colByPlace, ratedCount);
+      } else {
+        Object.values(colByPlace).forEach((col) => {
+          col.classList.add('revealed');
+          const el = col.querySelector('.game-podium-avg');
+          if (el) {
+            const target = Number(el.getAttribute('data-target-stars')) || 0;
+            el.textContent = `${target.toFixed(1)} ★`;
+          }
+        });
+      }
+    }
+  }
+
   function openVictoryScreen() {
     const payload = state.eventPayload;
     if (!payload || !payload.event) return;
 
     const ev = payload.event;
     const lb = payload.leaderboard || [];
+    const ratedGames = (payload.gameRankings || []).filter((g) => g.voteCount > 0);
     document.getElementById('victory-event-title').textContent = ev.name.toUpperCase();
+
+    const tabG = document.getElementById('btn-victory-tab-games');
+    if (tabG) {
+      tabG.textContent =
+        ratedGames.length > 0
+          ? `⭐ Game of the Night (${ratedGames.length})`
+          : '⭐ Game of the Night';
+    }
 
     const archiveBtn = document.getElementById('btn-victory-archive');
     archiveBtn.classList.toggle('hidden', ev.status === 'archived');
     document.getElementById('btn-victory-export').classList.toggle('hidden', Boolean(STANDALONE));
+
+    state.victoryTab = 'players';
+    state.victoryGamesRevealed = false;
+    document.getElementById('victory-players-view').classList.remove('hidden');
+    document.getElementById('victory-games-view').classList.add('hidden');
+    const eyebrow = document.getElementById('victory-eyebrow');
+    if (eyebrow) eyebrow.textContent = '🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆';
+    const tabP = document.getElementById('btn-victory-tab-players');
+    if (tabP && tabG) {
+      tabP.classList.add('active', 'btn-gold');
+      tabP.classList.remove('btn-secondary');
+      tabG.classList.remove('active', 'btn-gold');
+      tabG.classList.add('btn-secondary');
+    }
+    const switchBtn = document.getElementById('btn-victory-switch');
+    if (switchBtn) {
+      switchBtn.textContent = '⭐ Reveal Best Games →';
+      switchBtn.classList.toggle('hidden', ev.games.length === 0);
+    }
 
     const stage = document.getElementById('podium-stage');
     stage.innerHTML = '';
@@ -3212,7 +3942,7 @@
     const bonusEl = document.getElementById('bonus-callouts');
     bonusEl.innerHTML = '';
     const bonuses = payload.bonusAwards || [];
-    for (const b of bonuses.slice(0, 4)) {
+    for (const b of bonuses.slice(0, 5)) {
       const card = document.createElement('div');
       card.className = 'bonus-card';
       card.innerHTML = `
@@ -3224,7 +3954,11 @@
     }
 
     document.getElementById('victory-screen').classList.remove('hidden');
-    ensureFocus(document.getElementById('btn-victory-close'));
+    ensureFocus(
+      ratedGames.length > 0
+        ? document.getElementById('btn-victory-switch')
+        : document.getElementById('btn-victory-close')
+    );
 
     clearVictoryTimers();
     const revealOrder = [
@@ -3261,6 +3995,20 @@
     }
 
     startConfettiLoop();
+  }
+
+  function animateStars(el) {
+    if (!el) return;
+    const target = Number(el.getAttribute('data-target-stars')) || 0;
+    const start = performance.now();
+    const dur = 700;
+    function tick(now) {
+      const p = Math.min(1, (now - start) / dur);
+      const val = target * (1 - Math.pow(1 - p, 3));
+      el.textContent = `${val.toFixed(1)} ★`;
+      if (p < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
   }
 
   function animatePoints(el) {
@@ -3710,11 +4458,18 @@
     document.getElementById('btn-result-again').addEventListener('click', loadGameIntoIframe);
     document.getElementById('btn-result-override').addEventListener('click', openOverrideOverlay);
     document.getElementById('btn-result-done').addEventListener('click', exitGameRunner);
+    document.getElementById('btn-vote-skip').addEventListener('click', skipResultVoting);
 
     document.getElementById('btn-override-save').addEventListener('click', saveJudgeOverride);
     document.getElementById('btn-override-cancel').addEventListener('click', closeOverrideOverlay);
 
-    // Victory Podium
+    // Victory Podium (Two-Part: Players + Game of the Night)
+    document.getElementById('btn-victory-tab-players').addEventListener('click', () => setVictoryTab('players'));
+    document.getElementById('btn-victory-tab-games').addEventListener('click', () => setVictoryTab('games'));
+    document.getElementById('btn-victory-switch').addEventListener('click', () => {
+      setVictoryTab(state.victoryTab === 'games' ? 'players' : 'games');
+      ensureFocus(document.getElementById('btn-victory-switch'));
+    });
     document.getElementById('btn-replay-fanfare').addEventListener('click', () => {
       sfx.fanfare();
       burstConfetti();

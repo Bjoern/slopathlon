@@ -48,7 +48,7 @@
     }
     return {
       event: deepClone(bundle.event),
-      scores: deepClone(bundle.scores || { runs: [] }),
+      scores: deepClone(bundle.scores || { runs: [], ratings: [] }),
     };
   }
 
@@ -92,6 +92,7 @@
     }
 
     const runs = Array.isArray(scores.runs) ? scores.runs : [];
+    const allRatings = Array.isArray(scores.ratings) ? scores.ratings : [];
 
     for (const game of ev.games) {
       const gameRuns = runs.filter((r) => r.gameId === game.id);
@@ -155,13 +156,83 @@
         }
       }
 
+      const ratingByPlayer = new Map();
+      for (const r of allRatings) {
+        if (r.gameId !== game.id || !playerMap.has(r.playerId)) continue;
+        const s = Math.round(Number(r.stars));
+        if (s >= 1 && s <= 5) ratingByPlayer.set(r.playerId, s);
+      }
+      const votes = Array.from(ratingByPlayer.entries()).map(([playerId, stars]) => {
+        const p = playerMap.get(playerId);
+        return {
+          playerId,
+          name: p.name,
+          emoji: p.emoji,
+          color: p.color,
+          stars,
+        };
+      });
+      const totalStars = votes.reduce((acc, v) => acc + v.stars, 0);
+      const voteCount = votes.length;
+      const averageStars = voteCount > 0 ? Math.round((totalStars / voteCount) * 100) / 100 : null;
+
       perGame[game.id] = {
         gameId: game.id,
         gameTitle: game.title,
         rankings,
         totalRuns: gameRuns.length,
+        rating: {
+          averageStars,
+          voteCount,
+          totalStars,
+          votes,
+        },
       };
     }
+
+    const rawGameRankings = ev.games.map((g) => {
+      const pg = perGame[g.id];
+      const rt = (pg && pg.rating) || { averageStars: null, voteCount: 0, totalStars: 0, votes: [] };
+      return {
+        gameId: g.id,
+        gameTitle: g.title,
+        author: g.author,
+        playerMode: g.playerMode,
+        averageStars: rt.averageStars,
+        voteCount: rt.voteCount,
+        totalStars: rt.totalStars,
+        votes: rt.votes,
+        totalRuns: (pg && pg.totalRuns) || 0,
+      };
+    });
+
+    rawGameRankings.sort((a, b) => {
+      const aRated = a.voteCount > 0;
+      const bRated = b.voteCount > 0;
+      if (aRated !== bRated) return aRated ? -1 : 1;
+      if (aRated && bRated) {
+        if ((b.averageStars || 0) !== (a.averageStars || 0)) {
+          return (b.averageStars || 0) - (a.averageStars || 0);
+        }
+        if (b.voteCount !== a.voteCount) return b.voteCount - a.voteCount;
+        if (b.totalRuns !== a.totalRuns) return b.totalRuns - a.totalRuns;
+      }
+      return a.gameTitle.localeCompare(b.gameTitle);
+    });
+
+    let gameRank = 1;
+    const gameRankings = rawGameRankings.map((row, idx) => {
+      if (row.voteCount === 0) return Object.assign({}, row, { rank: null });
+      if (
+        idx > 0 &&
+        rawGameRankings[idx - 1].voteCount > 0 &&
+        (row.averageStars !== rawGameRankings[idx - 1].averageStars ||
+          row.voteCount !== rawGameRankings[idx - 1].voteCount)
+      ) {
+        gameRank = idx + 1;
+      }
+      return Object.assign({}, row, { rank: gameRank });
+    });
 
     const leaderboard = Array.from(playerTotals.values()).sort((a, b) => {
       if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
@@ -225,6 +296,18 @@
       });
     }
 
+    const ratedGames = gameRankings.filter((g) => g.voteCount > 0);
+    if (ratedGames.length > 0) {
+      const topGame = ratedGames[0];
+      const topGames = ratedGames.filter((g) => g.rank === 1);
+      bonusAwards.push({
+        title: 'Game of the Night',
+        icon: '⭐',
+        winners: topGames.map((g) => g.gameTitle),
+        stat: `${(topGame.averageStars || 0).toFixed(1)} ★ (${topGame.voteCount} vote${topGame.voteCount === 1 ? '' : 's'})`,
+      });
+    }
+
     return {
       scoringRule: {
         first: RANK_POINTS[0],
@@ -235,8 +318,10 @@
       },
       leaderboard: rankedLeaderboard,
       perGame,
+      gameRankings,
       bonusAwards,
       totalRuns: runs.length,
+      totalVotes: ratedGames.reduce((acc, g) => acc + g.voteCount, 0),
     };
   }
 
@@ -410,13 +495,13 @@
   function resetToOriginalSnapshot() {
     memState = {
       event: deepClone(bundle.event),
-      scores: deepClone(bundle.scores || { runs: [] }),
+      scores: deepClone(bundle.scores || { runs: [], ratings: [] }),
     };
     persistState();
   }
 
   function clearScoresForFreshPlay() {
-    memState.scores = { runs: [] };
+    memState.scores = { runs: [], ratings: [] };
     memState.event.tournament = null;
     memState.event.status = 'active';
     persistState();
@@ -753,6 +838,32 @@
         { run: deepClone(savedRun), tournament: deepClone(ev.tournament || null) },
         standings
       );
+    }
+
+    // Ratings
+    if (method === 'POST' && sub === 'ratings') {
+      const gameId = String(body.gameId || '');
+      if (!ev.games.some((g) => g.id === gameId)) {
+        throw new Error('Game not found in this event');
+      }
+      const rawRatings = Array.isArray(body.ratings) ? body.ratings : [];
+      if (rawRatings.length === 0) throw new Error('At least one rating is required');
+      if (!Array.isArray(scores.ratings)) scores.ratings = [];
+      const now = new Date().toISOString();
+      const saved = [];
+      for (const item of rawRatings) {
+        const pid = String(item.playerId || '');
+        if (!ev.players.some((p) => p.id === pid)) throw new Error('Unknown player ID: ' + pid);
+        const stars = Math.max(1, Math.min(5, Math.round(Number(item.stars))));
+        const entry = { gameId, playerId: pid, stars, updatedAt: now };
+        const idx = scores.ratings.findIndex((r) => r.gameId === gameId && r.playerId === pid);
+        if (idx >= 0) scores.ratings[idx] = entry;
+        else scores.ratings.push(entry);
+        saved.push(entry);
+      }
+      persistState();
+      const standings = computeStandings(ev, scores);
+      return Object.assign({ ok: true, ratings: deepClone(saved) }, standings);
     }
 
     throw new Error('Unsupported offline operation: ' + method + ' ' + path);

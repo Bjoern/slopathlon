@@ -153,6 +153,11 @@
         row.setAttribute('data-game-id', g.id);
         const dlHref = `/api/events/${encodeURIComponent(eventId)}/games/${encodeURIComponent(g.id)}/export`;
         const dlFile = `${slugifyName(g.title) || g.id}.html`;
+        const gRating = data.perGame?.[g.id]?.rating;
+        const ratingBadge =
+          gRating && gRating.voteCount > 0
+            ? `<span class="badge" style="background:rgba(255,214,10,0.16);color:#ffd60a;border-color:rgba(255,214,10,0.5)" title="${gRating.averageStars.toFixed(2)} / 5 from ${gRating.voteCount} vote${gRating.voteCount === 1 ? '' : 's'}">★ ${gRating.averageStars.toFixed(1)} (${gRating.voteCount})</span>`
+            : '';
         row.innerHTML = `
           <div style="display:flex;align-items:center;min-width:0">
             <span class="drag-grip" title="Drag to reorder">⋮⋮ #${idx + 1}</span>
@@ -162,6 +167,7 @@
             </div>
           </div>
           <div class="game-row-actions">
+            ${ratingBadge}
             <span class="badge">${escapeHtml(g.playerMode)}</span>
             <a href="${dlHref}" download="${escapeHtml(dlFile)}" class="btn btn-cyan btn-sm" title="Download standalone .html game (works offline)">⬇️</a>
             <button type="button" class="btn btn-secondary btn-sm btn-edit-game">✏️ Edit</button>

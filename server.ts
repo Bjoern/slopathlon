@@ -201,8 +201,16 @@ interface ScoreRun {
   override: boolean;
 }
 
+interface GameRating {
+  gameId: string;
+  playerId: string;
+  stars: number; // 1..5
+  updatedAt: string;
+}
+
 interface ScoresFile {
   runs: ScoreRun[];
+  ratings?: GameRating[];
 }
 
 interface AppState {
@@ -504,13 +512,6 @@ async function ensureDataDirs(): Promise<void> {
 
 const DEMO_SEED_GAMES: Omit<GameMeta, "uploadedAt">[] = [
   {
-    id: "demo-dodge",
-    title: "Neon Meteor Dodge",
-    author: "Slopathlon Crew",
-    playerMode: "1-2P",
-    file: "demo-dodge.html",
-  },
-  {
     id: "alpenblitz",
     title: "Alpenblitz",
     author: "Björn",
@@ -566,7 +567,7 @@ async function ensureSeededDemoEvent(): Promise<void> {
   };
 
   await saveEvent(demoEvent);
-  await saveScores(demoId, { runs: [] });
+  await saveScores(demoId, { runs: [], ratings: [] });
   await saveState({ activeEventId: demoId });
   console.log(`✨ Seeded starter event "Test Slopathlon" with ${games.length} demo game(s).`);
 }
@@ -621,12 +622,15 @@ async function saveEvent(event: EventData): Promise<void> {
 
 async function loadScores(eventId: string): Promise<ScoresFile> {
   const path = scoresFile(eventId);
-  if (!(await exists(path))) return { runs: [] };
+  if (!(await exists(path))) return { runs: [], ratings: [] };
   try {
     const data = await readJson<ScoresFile>(path);
-    return { runs: Array.isArray(data.runs) ? data.runs : [] };
+    return {
+      runs: Array.isArray(data.runs) ? data.runs : [],
+      ratings: Array.isArray(data.ratings) ? data.ratings : [],
+    };
   } catch {
-    return { runs: [] };
+    return { runs: [], ratings: [] };
   }
 }
 
@@ -901,6 +905,12 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
         .filter((r) => r.entries.length > 0)
     : [];
 
+  const filteredRatings: GameRating[] = includeScores
+    ? (rawScores.ratings || []).filter(
+        (r) => gameIdSet.has(r.gameId) && playerIdSet.has(r.playerId)
+      )
+    : [];
+
   const exportedEvent: EventData = {
     ...event,
     games: selectedGames,
@@ -920,7 +930,7 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
     version: 1,
     exportedAt: new Date().toISOString(),
     event: exportedEvent,
-    scores: { runs: filteredRuns },
+    scores: { runs: filteredRuns, ratings: filteredRatings },
     gameFiles,
     slopSdkSource: sdkJs,
     powerTiers: POWER_TIERS,
@@ -970,7 +980,9 @@ function computeStandings(event: EventData, scores: ScoresFile) {
     playerMap.set(p.id, p);
   }
 
-  // Per-game leaderboards: best raw score per player per game
+  const allRatings = Array.isArray(scores.ratings) ? scores.ratings : [];
+
+  // Per-game leaderboards: best raw score per player per game + star ratings
   const perGame: Record<
     string,
     {
@@ -987,6 +999,18 @@ function computeStandings(event: EventData, scores: ScoresFile) {
         runsCount: number;
       }[];
       totalRuns: number;
+      rating: {
+        averageStars: number | null;
+        voteCount: number;
+        totalStars: number;
+        votes: {
+          playerId: string;
+          name: string;
+          emoji: string;
+          color: string;
+          stars: number;
+        }[];
+      };
     }
   > = {};
 
@@ -1103,13 +1127,89 @@ function computeStandings(event: EventData, scores: ScoresFile) {
       }
     }
 
+    // Aggregate game ratings (latest vote per player)
+    const ratingByPlayer = new Map<string, number>();
+    for (const r of allRatings) {
+      if (r.gameId !== game.id || !playerMap.has(r.playerId)) continue;
+      const s = Math.round(Number(r.stars));
+      if (s >= 1 && s <= 5) {
+        ratingByPlayer.set(r.playerId, s);
+      }
+    }
+    const votes = Array.from(ratingByPlayer.entries()).map(([playerId, stars]) => {
+      const p = playerMap.get(playerId)!;
+      return {
+        playerId,
+        name: p.name,
+        emoji: p.emoji,
+        color: p.color,
+        stars,
+      };
+    });
+    const totalStars = votes.reduce((acc, v) => acc + v.stars, 0);
+    const voteCount = votes.length;
+    const averageStars = voteCount > 0 ? Math.round((totalStars / voteCount) * 100) / 100 : null;
+
     perGame[game.id] = {
       gameId: game.id,
       gameTitle: game.title,
       rankings,
       totalRuns: gameRuns.length,
+      rating: {
+        averageStars,
+        voteCount,
+        totalStars,
+        votes,
+      },
     };
   }
+
+  // Build overall Game Rankings sorted by averageStars -> voteCount -> totalRuns -> title
+  const rawGameRankings = event.games.map((g) => {
+    const pg = perGame[g.id];
+    const rt = pg?.rating || { averageStars: null, voteCount: 0, totalStars: 0, votes: [] };
+    return {
+      gameId: g.id,
+      gameTitle: g.title,
+      author: g.author,
+      playerMode: g.playerMode,
+      averageStars: rt.averageStars,
+      voteCount: rt.voteCount,
+      totalStars: rt.totalStars,
+      votes: rt.votes,
+      totalRuns: pg?.totalRuns || 0,
+    };
+  });
+
+  rawGameRankings.sort((a, b) => {
+    const aRated = a.voteCount > 0;
+    const bRated = b.voteCount > 0;
+    if (aRated !== bRated) return aRated ? -1 : 1;
+    if (aRated && bRated) {
+      if ((b.averageStars || 0) !== (a.averageStars || 0)) {
+        return (b.averageStars || 0) - (a.averageStars || 0);
+      }
+      if (b.voteCount !== a.voteCount) return b.voteCount - a.voteCount;
+      if (b.totalRuns !== a.totalRuns) return b.totalRuns - a.totalRuns;
+    }
+    return a.gameTitle.localeCompare(b.gameTitle);
+  });
+
+  let gameRank = 1;
+  const gameRankings = rawGameRankings.map((row, idx) => {
+    if (row.voteCount === 0) {
+      return { ...row, rank: null as number | null };
+    }
+    if (
+      idx > 0 &&
+      rawGameRankings[idx - 1].voteCount > 0 &&
+      (row.averageStars !== rawGameRankings[idx - 1].averageStars ||
+        row.voteCount !== rawGameRankings[idx - 1].voteCount)
+    ) {
+      gameRank = idx + 1;
+    }
+    return { ...row, rank: gameRank as number | null };
+  });
 
   const leaderboard = Array.from(playerTotals.values()).sort((a, b) => {
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
@@ -1178,6 +1278,18 @@ function computeStandings(event: EventData, scores: ScoresFile) {
     });
   }
 
+  const ratedGames = gameRankings.filter((g) => g.voteCount > 0);
+  if (ratedGames.length > 0) {
+    const topGame = ratedGames[0];
+    const topGames = ratedGames.filter((g) => g.rank === 1);
+    bonusAwards.push({
+      title: "Game of the Night",
+      icon: "⭐",
+      winners: topGames.map((g) => g.gameTitle),
+      stat: `${(topGame.averageStars || 0).toFixed(1)} ★ (${topGame.voteCount} vote${topGame.voteCount === 1 ? "" : "s"})`,
+    });
+  }
+
   return {
     scoringRule: {
       first: RANK_POINTS[0],
@@ -1188,8 +1300,10 @@ function computeStandings(event: EventData, scores: ScoresFile) {
     },
     leaderboard: rankedLeaderboard,
     perGame,
+    gameRankings,
     bonusAwards,
     totalRuns: scores.runs.length,
+    totalVotes: ratedGames.reduce((acc, g) => acc + g.voteCount, 0),
   };
 }
 
@@ -1633,7 +1747,7 @@ async function routeRequest(req: Request): Promise<Response> {
       games: [],
     };
     await saveEvent(ev);
-    await saveScores(eventId, { runs: [] });
+    await saveScores(eventId, { runs: [], ratings: [] });
 
     if (body.activate !== false) {
       await saveState({ activeEventId: eventId });
@@ -1770,7 +1884,7 @@ async function routeRequest(req: Request): Promise<Response> {
       };
 
       await saveEvent(cloned);
-      await saveScores(newId, { runs: [] });
+      await saveScores(newId, { runs: [], ratings: [] });
 
       // Copy every game HTML file cleanly
       for (const g of ev.games) {
@@ -2439,6 +2553,68 @@ async function routeRequest(req: Request): Promise<Response> {
 
       const standings = computeStandings(ev, scores);
       return jsonResponse({ run: savedRun, tournament: ev.tournament || null, ...standings }, 201);
+    }
+
+    // POST /api/events/:id/ratings (Record/update 1-5 star game ratings per player)
+    if (method === "POST" && sub === "ratings") {
+      let body: {
+        gameId?: string;
+        ratings?: { playerId: string; stars: number }[];
+      };
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse("Invalid JSON body");
+      }
+
+      const gameId = String(body.gameId || "");
+      if (!ev.games.some((g) => g.id === gameId)) {
+        return errorResponse("Game not found in this event", 404);
+      }
+
+      const rawRatings = Array.isArray(body.ratings) ? body.ratings : [];
+      if (rawRatings.length === 0) {
+        return errorResponse("At least one rating is required");
+      }
+
+      const scores = await loadScores(ev.id);
+      if (!Array.isArray(scores.ratings)) scores.ratings = [];
+
+      const now = new Date().toISOString();
+      const saved: GameRating[] = [];
+
+      for (const item of rawRatings) {
+        const pid = String(item.playerId || "");
+        if (!ev.players.some((p) => p.id === pid)) {
+          return errorResponse(`Unknown player ID: ${pid}`, 400);
+        }
+        const stars = Math.max(1, Math.min(5, Math.round(Number(item.stars))));
+        if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+          return errorResponse("Stars must be between 1 and 5", 400);
+        }
+
+        const entry: GameRating = {
+          gameId,
+          playerId: pid,
+          stars,
+          updatedAt: now,
+        };
+        const idx = scores.ratings.findIndex(
+          (r) => r.gameId === gameId && r.playerId === pid
+        );
+        if (idx >= 0) {
+          scores.ratings[idx] = entry;
+        } else {
+          scores.ratings.push(entry);
+        }
+        saved.push(entry);
+      }
+
+      await saveScores(ev.id, scores);
+      broadcastUpdate("rating-recorded", ev.id);
+
+      const standings = computeStandings(ev, scores);
+      return jsonResponse({ ok: true, ratings: saved, ...standings }, 201);
     }
   }
 

@@ -122,7 +122,8 @@ jobs:
           curl -fsS http://127.0.0.1:18765/api/events | grep -q "test-slopathlon"
           curl -fsS http://127.0.0.1:18765/api/starter-kit.zip -o "$SMOKE_DIR/kit.zip"
           test -s "$SMOKE_DIR/kit.zip"
-          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/demo-dodge.html"
+          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/alpenblitz.html"
+          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/figure-skating.html"
           echo "Smoke test passed!"
 
       - name: Package release asset
