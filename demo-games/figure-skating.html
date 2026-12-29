@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TRIPLE SLOPCHOW - Slopathlon Figure Skating</title>
+<title>TRIPLE VIBECHOW - Vibeathlon Figure Skating</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   html, body { width: 100vw; height: 100vh; overflow: hidden; background: #070b1e; }
@@ -13,9 +13,9 @@
 <body>
 <canvas id="game"></canvas>
 
-<script src="/slop-sdk.js"></script>
+<script src="/vibe-sdk.js"></script>
 <script>
-  if (!window.Slop) {
+  if (!window.Vibe) {
     const keys = {};
     let ac = null;
     addEventListener('keydown', e => {
@@ -24,12 +24,12 @@
     }, { passive: false });
     addEventListener('keyup', e => { keys[e.code] = false; });
     addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-    window.Slop = {
+    window.Vibe = {
       getInput(p = 0) {
         if (p === 0) return { x: (keys.KeyD?1:0)-(keys.KeyA?1:0), y: (keys.KeyS?1:0)-(keys.KeyW?1:0), a: !!keys.Space, b: !!keys.ShiftLeft, start: !!keys.Digit1 };
         return { x: (keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0), y: (keys.ArrowDown?1:0)-(keys.ArrowUp?1:0), a: !!keys.Enter, b: !!keys.ShiftRight, start: !!keys.Digit2 };
       },
-      finish(res) { console.log('SLOP_RESULT (standalone):', res); },
+      finish(res) { console.log('VIBE_RESULT (standalone):', res); },
       resetFinish() {},
       playBeep(f = 440, d = 0.1, type = 'square') {
         try {
@@ -54,7 +54,7 @@
 // ===========================================================================
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d', { alpha: false });
-const CFG = Slop.getConfig();
+const CFG = Vibe.getConfig();
 const EMBEDDED = window.parent !== window;
 const FONT = '"Arial Black", "Segoe UI Black", "DejaVu Sans", Arial, sans-serif';
 const TAU = Math.PI * 2;
@@ -84,12 +84,12 @@ const CARD_TIME = 2.5;
 const TRACE_POINTS = 16;                  // per metre on a perfect line
 
 const JUMP_COUNT = ['WAXEL', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'];
-const JUMP_KIND = ['SLOPCHOW', 'KLUTZ', 'TOE SOUP', 'FLOP', 'SLOPCHOW', 'AXEL GREASE'];
+const JUMP_KIND = ['VIBECHOW', 'KLUTZ', 'TOE SOUP', 'FLOP', 'VIBECHOW', 'AXEL GREASE'];
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const angDiff = (to, from) => { let d = (to - from) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
-const beep = (f, d, t) => Slop.playBeep(f, d, t);
+const beep = (f, d, t) => Vibe.playBeep(f, d, t);
 
 let W = 1920, H = 1080, scale = 1, panels = [];
 
@@ -243,7 +243,7 @@ function paintArena(p, g) {
   // board lettering
   const b = proj(p, 0, 11.45, 0.12);
   g.fillStyle = '#fff'; g.font = `24px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const ads = p.w > 1200 ? ['SLOPATHLON', 'SLOP COLA', 'TRIPLE SLOPCHOW', 'ZAMBONI & SONS', 'SLOPATHLON'] : ['SLOP COLA', 'SLOPATHLON', 'ZAMBONI'];
+  const ads = p.w > 1200 ? ['VIBEATHLON', 'VIBE COLA', 'TRIPLE VIBECHOW', 'ZAMBONI & SONS', 'VIBEATHLON'] : ['VIBE COLA', 'VIBEATHLON', 'ZAMBONI'];
   const span = Math.min(p.w * 0.86, hw * 1.75 * b.k);
   ads.forEach((t, i) => g.fillText(t, b.x + (i / (ads.length - 1) - 0.5) * span * 0.72, b.y + 1, span / ads.length));
   // keep the HUD readable
@@ -398,7 +398,7 @@ addEventListener('keydown', e => { pushKeys[e.code] = true; });
 addEventListener('keyup', e => { pushKeys[e.code] = false; });
 addEventListener('blur', () => { for (const k in pushKeys) pushKeys[k] = false; });
 function readInput(i) {
-  const r = Slop.getInput(i);
+  const r = Vibe.getInput(i);
   return { x: r.x, y: r.y, a: r.a, b: r.b || !!pushKeys[i ? 'ArrowUp' : 'KeyW'] };
 }
 
@@ -842,8 +842,8 @@ function drawHud(two) {
 function drawTitle() {
   ctx.fillStyle = 'rgba(5,8,28,.62)'; ctx.fillRect(0, 0, W, H);
   const cx = W / 2;
-  text('SLOPATHLON FIGURE SKATING', cx, 96, 42, '#9fd8ff');
-  text('TRIPLE SLOPCHOW', cx, 208, 150, '#fff', 'center', W - 120);
+  text('VIBEATHLON FIGURE SKATING', cx, 96, 42, '#9fd8ff');
+  text('TRIPLE VIBECHOW', cx, 208, 150, '#fff', 'center', W - 120);
   text('Carve the glowing figure. Land the jumps. Fear judge three.', cx, 322, 38, '#ffd166', 'center', W - 120);
   const cw = Math.min(560, (W - 160) / 3), y = 400, ch = 330;
   [0, 1, 2].forEach(i => {
@@ -913,7 +913,7 @@ function begin() {
   const two = chosen === 2;
   players = two ? [makePlayer(0), makePlayer(1)] : [makePlayer(0)];
   layout(two); clock = MATCH_TIME; sent = false; phase = 'count'; phaseT = 0; lastTick = 4;
-  if (Slop.resetFinish) Slop.resetFinish();
+  if (Vibe.resetFinish) Vibe.resetFinish();
   Music.start();
 }
 function endMatch() {
@@ -922,7 +922,7 @@ function endMatch() {
   if (sent) return; sent = true;
   const sc = players.map(p => Math.round(p.score));
   const info = p => `${p.history.length} figures, ${p.jumpsLanded} clean jumps` + (p.bestJump ? `, best: ${JUMP_COUNT[p.bestJump]}` : '');
-  Slop.finish({
+  Vibe.finish({
     scores: sc.map((score, playerIndex) => ({ playerIndex, score })),
     winnerIndex: sc.length === 1 ? 0 : sc[0] === sc[1] ? null : sc[0] > sc[1] ? 0 : 1,
     summary: players.map(p => (players.length > 1 ? p.name + ': ' : '') + info(p)).join(' | '),
@@ -938,7 +938,7 @@ function resize() {
 }
 function update(dt) {
   now += dt; phaseT += dt;
-  const i0 = Slop.getInput(0), i1 = Slop.getInput(1);
+  const i0 = Vibe.getInput(0), i1 = Vibe.getInput(1);
   const press = i0.a || i0.start || i1.a || i1.start, edge = press && !prevStart; prevStart = press;
   if (phase === 'title') {
     updatePlayer(players[0], dt);

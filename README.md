@@ -1,4 +1,4 @@
-# 🕹️ Slopathlon
+# 🕹️ Vibeathlon
 
 **A local couch-gaming tournament platform & AI game-jam hub.**
 
@@ -13,8 +13,8 @@ Built to run on a **Raspberry Pi 500** hooked up to a living-room TV — or **an
 - **Zero Setup, 100% Offline:** Minimal Deno HTTP server (`Deno.serve`) + vanilla HTML/CSS/JS + offline Canvas QR code generator + Web Audio API 8-bit sound effects. No Node.js, no `npm install`, no databases, no CDNs.
 - **TV-First Arcade Launcher (`/`):** High-contrast 1080p UI navigable end-to-end with **Xbox controllers** (D-Pad/Stick, `A`, `B`, `Select+Start`) or **Keyboard** (`Arrows`, `Enter`, `Esc`).
 - **Guided Full-Screen Tournament Mode (`🏁 Start Tournament`):** Pick which games and players to include (with live estimated duration), then run a kid-proof full-screen flow that clearly announces who's up next, waits for players to confirm they have the controllers (`A` / `Space` / `Enter`), auto-advances between matches, and finishes with an **Animated Victory Podium** (rising pillars, Canvas confetti, 8-bit chiptune fanfare & bonus awards). Press **`Esc`** or hold **`Select+Start`** anytime for the **Host Meta Menu** to pause for Free Play (resumable later), reorder/jump matches, or enter Judge's Override scores.
-- **Guest Add-Games & Join Portal (`/upload`):** Guests scan the QR code (or copy the LAN URL with one click) to download a customized **Starter Kit `.zip`** (`AGENTS.md`, `CLAUDE.md`, `slop-sdk.js` pre-configured for the host's target machine & event theme), upload single-file `.html` games live to the TV via SSE, and join or edit the Player Roster with 84 categorized avatars + custom emoji support.
-- **Standalone Offline Export (Zero Server Needed):** Export the entire tournament (choosing exactly which games, players, and scores to include) as a single self-contained `.html` file that guests can take home and double-click in any browser — complete with games, Xbox controller support, full tournament mode, and `localStorage` persistence. Individual games can also be downloaded as standalone `.html` files with `slop-sdk.js` inlined.
+- **Guest Add-Games & Join Portal (`/upload`):** Guests scan the QR code (or copy the LAN URL with one click) to download a customized **Starter Kit `.zip`** (`AGENTS.md`, `CLAUDE.md`, `vibe-sdk.js` pre-configured for the host's target machine & event theme), upload single-file `.html` games live to the TV via SSE, and join or edit the Player Roster with 84 categorized avatars + custom emoji support.
+- **Standalone Offline Export (Zero Server Needed):** Export the entire tournament (choosing exactly which games, players, and scores to include) as a single self-contained `.html` file that guests can take home and double-click in any browser — complete with games, Xbox controller support, full tournament mode, and `localStorage` persistence. Individual games can also be downloaded as standalone `.html` files with `vibe-sdk.js` inlined.
 - **Multi-Event & Archive Support:** Run multiple events (e.g., *Christmas 2026*, *Summer Jam*), browse past events to replay old games, or click **Replay Event** to clone all games into a fresh tournament with a clean leaderboard.
 - **Fair Cross-Game Scoring + Judge's Override:** Normalizes raw scores into Tournament Points (`1st = 10`, `2nd = 7`, `3rd = 5`, `4th = 3`, `5th+ = 1`) so a game scoring in the millions doesn't drown out a game scoring 0–10. Includes manual **Judge's Override** score entry if a game crashes or forgets to report its score.
 - **Remappable Keyboard Controls Built Into the SDK:** Press **`F2`** inside any game (or click **⌨️ Keys** on the TV / Pause menu) to rebind P1 and P2 keys across every game automatically.
@@ -25,20 +25,20 @@ Built to run on a **Raspberry Pi 500** hooked up to a living-room TV — or **an
 
 ### Option A: Download Standalone App (No Deno Required)
 
-Download the pre-compiled standalone app for your OS from the [**GitHub Releases**](https://github.com/Bjoern/slopathlon/releases/latest) page — everything (UI, Starter Kit, SDK, and demo games) is bundled into a single executable:
+Download the pre-compiled standalone app for your OS from the [**GitHub Releases**](https://github.com/Bjoern/vibeathlon/releases/latest) page — everything (UI, Starter Kit, SDK, and demo games) is bundled into a single executable:
 
 | Platform | Architecture | Download |
 | --- | --- | --- |
-| **Windows** | 64-bit (Intel / AMD) | `slopathlon-windows-x64.exe` |
-| **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `slopathlon-windows-arm64.exe` |
-| **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `slopathlon-macos-arm64.zip` |
-| **macOS** | Intel | `slopathlon-macos-x64.zip` |
-| **Linux** | 64-bit (x86_64) | `slopathlon-linux-x64.tar.gz` |
-| **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `slopathlon-linux-arm64.tar.gz` |
+| **Windows** | 64-bit (Intel / AMD) | `vibeathlon-windows-x64.exe` |
+| **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `vibeathlon-windows-arm64.exe` |
+| **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `vibeathlon-macos-arm64.zip` |
+| **macOS** | Intel | `vibeathlon-macos-x64.zip` |
+| **Linux** | 64-bit (x86_64) | `vibeathlon-linux-x64.tar.gz` |
+| **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `vibeathlon-linux-arm64.tar.gz` |
 
-- **Windows:** Double-click `slopathlon-windows-x64.exe` (click **More info → Run anyway** if SmartScreen prompts) and allow Private Network firewall access. Your browser opens automatically to `http://localhost:8000/`.
-- **macOS:** Unzip and double-click `slopathlon`. On first launch, allow it in **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./slopathlon`).
-- **Linux / Raspberry Pi:** Extract with `tar -xzf slopathlon-linux-arm64.tar.gz` and run `./slopathlon`.
+- **Windows:** Double-click `vibeathlon-windows-x64.exe` (click **More info → Run anyway** if SmartScreen prompts) and allow Private Network firewall access. Your browser opens automatically to `http://localhost:8000/`.
+- **macOS:** Unzip and double-click `vibeathlon`. On first launch, allow it in **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./vibeathlon`).
+- **Linux / Raspberry Pi:** Extract with `tar -xzf vibeathlon-linux-arm64.tar.gz` and run `./vibeathlon`.
 - **Optional CLI flags:** `--port 3000`, `--data-dir ./my-data`, `--no-browser`, `--help`.
 
 ### Option B: Run from Source (with Deno)
@@ -55,22 +55,22 @@ Install [Deno](https://deno.com/) on the **host computer** (Raspberry Pi 500, la
   irm https://deno.land/install.ps1 | iex
   ```
 
-#### 2. Run Slopathlon
+#### 2. Run Vibeathlon
 Clone this repository and start the server:
 
 ```bash
-git clone https://github.com/Bjoern/slopathlon.git
-cd slopathlon
+git clone https://github.com/Bjoern/vibeathlon.git
+cd vibeathlon
 deno task start
 ```
 
-*(You can also build a local standalone executable anytime with `deno task compile`. Optionally set `PORT=3000` if you want a different port. On Windows, allow Deno/Slopathlon through the Private Network firewall prompt so friends on Wi-Fi can connect.)*
+*(You can also build a local standalone executable anytime with `deno task compile`. Optionally set `PORT=3000` if you want a different port. On Windows, allow Deno/Vibeathlon through the Private Network firewall prompt so friends on Wi-Fi can connect.)*
 
 ### Open the Screens
 - **On the TV / Host Machine:** Open `http://localhost:8000/` (F11 for fullscreen).
 - **On Guests' Laptops / Phones (same Wi-Fi):** Scan the QR code shown in the top-right of the TV (or click **`📋 Copy URL`**), or visit `http://<host-lan-ip>:8000/upload`.
 
-> On first run, Slopathlon automatically seeds a **"Test Slopathlon"** event with 2 sample players and 2 playable 1–2P demo games from `./demo-games/` (**Alpenblitz** and **Figure Skating**) so you can test controllers, Practice vs. Official runs, uploads, and the Victory Podium immediately. Local runtime data in `./data/` is gitignored.
+> On first run, Vibeathlon automatically seeds a **"Test Vibeathlon"** event with 2 sample players and 2 playable 1–2P demo games from `./demo-games/` (**Alpenblitz** and **Figure Skating**) so you can test controllers, Practice vs. Official runs, uploads, and the Victory Podium immediately. Local runtime data in `./data/` is gitignored.
 
 ---
 
@@ -82,7 +82,7 @@ If `http://localhost:8000/` works on the host machine but **other laptops/phones
   - Make sure your Wi-Fi/Ethernet network profile is set to **Private** (Settings → Network & internet → Properties).
   - If the Windows Firewall popup didn't appear (or was dismissed), allow TCP port `8000` once in **PowerShell (Run as Administrator)**:
     ```powershell
-    New-NetFirewallRule -DisplayName "Slopathlon (Port 8000)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Profile Private -Action Allow
+    New-NetFirewallRule -DisplayName "Vibeathlon (Port 8000)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Profile Private -Action Allow
     ```
   - *(Or via GUI: Windows Security → Firewall & network protection → Allow an app through firewall → allow `deno.exe` on **Private** networks.)*
 - **macOS (Application Firewall):**
@@ -95,18 +95,18 @@ If `http://localhost:8000/` works on the host machine but **other laptops/phones
 
 ---
 
-## 🎉 How to Run a Slopathlon Party
+## 🎉 How to Run a Vibeathlon Party
 
 1. **Hook up the host machine to your TV** (Raspberry Pi 500 or any laptop/PC), plug in 1–2 Xbox controllers (or share a keyboard), and run `deno task start`.
 2. **Create your Event:** Click **`📂 Events`** on the TV Launcher → enter an event name (e.g., *Christmas 2026*) → set the **Target Machine Power slider** (from *8-Bit Retro* to *Raspberry Pi 500* up to *High-End Gaming Rig*, plus an optional custom description of your host machine) and an optional **Visual Style / Jam Theme**.
 3. **Have friends build games:** Guests scan the TV QR code (or click **`➕ ADD GAMES`**) to open `/upload`:
    - Type an optional **Game Name** (e.g., `Neon Tank Chaos`) and click **Download `neon-tank-chaos.zip`**.
-   - Unzip it — you get a ready-to-use `neon-tank-chaos/` folder containing `AGENTS.md`, `CLAUDE.md` (pre-filled with the host's target machine & event theme!), and `slop-sdk.js`.
+   - Unzip it — you get a ready-to-use `neon-tank-chaos/` folder containing `AGENTS.md`, `CLAUDE.md` (pre-filled with the host's target machine & event theme!), and `vibe-sdk.js`.
    - Open that folder in **Claude Code, Codex, Gemini, Cursor**, or any AI coding tool and prompt it to build a 2-minute couch arcade game!
 4. **Upload & Join Roster:** Guests drag-and-drop their finished single-file `.html` game into `/upload` (it appears on the TV immediately!) and join the **Player Roster** with an emoji avatar. Anyone can join as a player without building a game.
 5. **Arrange & Launch the Tournament:**
    - Drag and drop game cards on the TV (or rows on `/upload`) to set your desired lineup order.
-   - Click **`🏁 Start Tournament`** to pick which games & players to include and enter Guided Full-Screen Tournament Mode — Slopathlon announces who's up next, waits for controller confirmation, auto-advances between matches, and finishes with **`🏆 CROWN THE WINNER!`** on the animated Victory Podium. Press **`Esc`** or hold **`Select+Start`** anytime for the Host Meta Menu (pause for Free Play, reorder queue, or Judge's Override).
+   - Click **`🏁 Start Tournament`** to pick which games & players to include and enter Guided Full-Screen Tournament Mode — Vibeathlon announces who's up next, waits for controller confirmation, auto-advances between matches, and finishes with **`🏆 CROWN THE WINNER!`** on the animated Victory Podium. Press **`Esc`** or hold **`Select+Start`** anytime for the Host Meta Menu (pause for Free Play, reorder queue, or Judge's Override).
 6. **Take Games Home:** Click **`📦 Export HTML`** (in **Events**, on the **Victory Podium**, or on **`/upload`**) to select which games, players, and scores to bundle into a single zero-server offline `.html` file, or click **`⬇️`** on any game to download it standalone.
 
 ---
@@ -140,24 +140,24 @@ To keep wildly different games fair, each player's **best official raw score** p
 
 ---
 
-## 🧰 The Slopathlon Game SDK (`slop-sdk.js`)
+## 🧰 The Vibeathlon Game SDK (`vibe-sdk.js`)
 
-Games are single self-contained `.html` files that import `<script src="/slop-sdk.js"></script>` (with a tiny standalone fallback for local testing):
+Games are single self-contained `.html` files that import `<script src="/vibe-sdk.js"></script>` (with a tiny standalone fallback for local testing):
 
 ```js
 // Normalized input: { x: -1..1, y: -1..1, a, b, start }
-const p1 = Slop.getInput(0);
-const p2 = Slop.getInput(1);
+const p1 = Vibe.getInput(0);
+const p2 = Vibe.getInput(1);
 
 // Instant retro Web Audio API sound effects
-Slop.playBeep(660, 0.08, 'square');
+Vibe.playBeep(660, 0.08, 'square');
 
 // Built-in keyboard remapping modal (also triggered via F2)
-Slop.openKeyConfig();
-const keys = Slop.getKeyBindings();
+Vibe.openKeyConfig();
+const keys = Vibe.getKeyBindings();
 
 // Report official results back to the TV Launcher
-Slop.finish({
+Vibe.finish({
   scores: [
     { playerIndex: 0, score: 1450 },
     { playerIndex: 1, score: 1120 },

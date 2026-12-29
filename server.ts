@@ -1,4 +1,4 @@
-// Slopathlon — Minimal Zero-Dependency Deno Server
+// Vibeathlon — Minimal Zero-Dependency Deno Server
 // Run: deno task start  (or deno run --allow-net --allow-read --allow-write --allow-sys --allow-env server.ts)
 
 const IS_STANDALONE = Boolean(Deno.build.standalone);
@@ -69,7 +69,7 @@ function isReadOnlyInstallDir(dir: string): boolean {
 
 function canWriteDirectory(dir: string): boolean {
   try {
-    const probe = `${stripTrailingSep(dir)}/.slopathlon-write-test-${Date.now()}`;
+    const probe = `${stripTrailingSep(dir)}/.vibeathlon-write-test-${Date.now()}`;
     Deno.writeTextFileSync(probe, "");
     Deno.removeSync(probe);
     return true;
@@ -81,20 +81,24 @@ function canWriteDirectory(dir: string): boolean {
 function osUserDataDir(): string {
   if (Deno.build.os === "windows") {
     const base = safeEnvGet("LOCALAPPDATA") || safeEnvGet("USERPROFILE") || Deno.cwd();
-    return `${stripTrailingSep(base)}/Slopathlon/data`;
+    return `${stripTrailingSep(base)}/Vibeathlon/data`;
   }
   if (Deno.build.os === "darwin") {
     const home = safeEnvGet("HOME") || Deno.cwd();
-    return `${stripTrailingSep(home)}/Library/Application Support/Slopathlon/data`;
+    return `${stripTrailingSep(home)}/Library/Application Support/Vibeathlon/data`;
   }
   const xdg = safeEnvGet("XDG_DATA_HOME");
-  if (xdg) return `${stripTrailingSep(xdg)}/slopathlon/data`;
+  if (xdg) return `${stripTrailingSep(xdg)}/vibeathlon/data`;
   const home = safeEnvGet("HOME") || Deno.cwd();
-  return `${stripTrailingSep(home)}/.local/share/slopathlon/data`;
+  return `${stripTrailingSep(home)}/.local/share/vibeathlon/data`;
 }
 
 function resolveDataDir(override?: string): string {
-  const explicit = override || safeEnvGet("SLOPATHLON_DATA_DIR") || safeEnvGet("DATA_DIR");
+  const explicit =
+    override ||
+    safeEnvGet("VIBEATHLON_DATA_DIR") ||
+    safeEnvGet("SLOPATHLON_DATA_DIR") ||
+    safeEnvGet("DATA_DIR");
   if (explicit && explicit.trim()) {
     return stripTrailingSep(explicit.trim());
   }
@@ -222,7 +226,7 @@ interface AppState {
 // ============================================================
 globalThis.addEventListener("unhandledrejection", (e) => {
   e.preventDefault();
-  console.error("[Slopathlon Unhandled Rejection]", e.reason);
+  console.error("[Vibeathlon Unhandled Rejection]", e.reason);
 });
 
 // ============================================================
@@ -533,7 +537,7 @@ async function ensureSeededDemoEvent(): Promise<void> {
   if (existing.length > 0) return;
 
   const now = new Date().toISOString();
-  const demoId = "test-slopathlon";
+  const demoId = "test-vibeathlon";
   await Deno.mkdir(gamesDir(demoId), { recursive: true });
 
   const games: GameMeta[] = [];
@@ -548,7 +552,7 @@ async function ensureSeededDemoEvent(): Promise<void> {
 
   const demoEvent: EventData = {
     id: demoId,
-    name: "Test Slopathlon",
+    name: "Test Vibeathlon",
     createdAt: now,
     status: "active",
     settings: {
@@ -569,7 +573,7 @@ async function ensureSeededDemoEvent(): Promise<void> {
   await saveEvent(demoEvent);
   await saveScores(demoId, { runs: [], ratings: [] });
   await saveState({ activeEventId: demoId });
-  console.log(`✨ Seeded starter event "Test Slopathlon" with ${games.length} demo game(s).`);
+  console.log(`✨ Seeded starter event "Test Vibeathlon" with ${games.length} demo game(s).`);
 }
 
 async function getState(): Promise<AppState> {
@@ -711,19 +715,23 @@ function extractGameMetaFromHtml(html: string): {
     minPlayers?: number;
     maxPlayers?: number;
   } = {};
-  const metaTitle = extractMetaTag(html, "slop:title");
+  const metaTitle = extractMetaTag(html, "vibe:title") || extractMetaTag(html, "slop:title");
   if (metaTitle) {
     out.title = metaTitle.slice(0, 64);
   } else {
     const titleTag = html.match(/<title[^>]*>([^<]+)<\/title>/i);
     if (titleTag && titleTag[1].trim()) {
-      out.title = titleTag[1].trim().replace(/\s*[—–-]\s*Slopathlon.*$/i, "").trim().slice(0, 64);
+      out.title = titleTag[1]
+        .trim()
+        .replace(/\s*[—–-]\s*(?:Vibeathlon|Slopathlon).*$/i, "")
+        .trim()
+        .slice(0, 64);
     }
   }
-  const metaAuthor = extractMetaTag(html, "slop:author");
+  const metaAuthor = extractMetaTag(html, "vibe:author") || extractMetaTag(html, "slop:author");
   if (metaAuthor) out.author = metaAuthor.slice(0, 40);
 
-  const metaPlayers = extractMetaTag(html, "slop:players");
+  const metaPlayers = extractMetaTag(html, "vibe:players") || extractMetaTag(html, "slop:players");
   if (metaPlayers) {
     const r = normalizePlayerRange(metaPlayers);
     out.playerMode = r.playerMode;
@@ -843,9 +851,9 @@ function safeJsonForScript(data: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
-function inlineSlopSdkIntoGameHtml(gameHtml: string, sdkSource: string): string {
-  const inlineTag = `<script>\n/* Slopathlon SDK (Inlined for Standalone Offline Play) */\n${escapeInlineScript(sdkSource)}\n</script>`;
-  const sdkRe = /<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?slop-sdk\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi;
+function inlineVibeSdkIntoGameHtml(gameHtml: string, sdkSource: string): string {
+  const inlineTag = `<script>\n/* Vibeathlon SDK (Inlined for Standalone Offline Play) */\n${escapeInlineScript(sdkSource)}\n</script>`;
+  const sdkRe = /<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?(?:vibe|slop)-sdk\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi;
   if (sdkRe.test(gameHtml)) {
     return gameHtml.replace(sdkRe, () => inlineTag);
   }
@@ -869,7 +877,7 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
     Deno.readTextFile(`${PUBLIC_DIR}/index.html`),
     Deno.readTextFile(`${PUBLIC_DIR}/tv.css`),
     Deno.readTextFile(`${PUBLIC_DIR}/tv.js`),
-    Deno.readTextFile(`${STARTER_DIR}/slop-sdk.js`),
+    Deno.readTextFile(`${STARTER_DIR}/vibe-sdk.js`),
     Deno.readTextFile(`${PUBLIC_DIR}/standalone-adapter.js`),
     loadScores(event.id),
   ]);
@@ -932,7 +940,7 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
     event: exportedEvent,
     scores: { runs: filteredRuns, ratings: filteredRatings },
     gameFiles,
-    slopSdkSource: sdkJs,
+    vibeSdkSource: sdkJs,
     powerTiers: POWER_TIERS,
     stylePresets: Object.entries(STYLE_PRESETS).map(([id, v]) => ({ id, label: v.label })),
   };
@@ -941,7 +949,7 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
   // Update document title
   out = out.replace(
     /<title>[\s\S]*?<\/title>/i,
-    () => `<title>${exportedEvent.name.replace(/[<>&]/g, "")} — Slopathlon Offline Edition</title>`
+    () => `<title>${exportedEvent.name.replace(/[<>&]/g, "")} — Vibeathlon Offline Edition</title>`
   );
   // Inline stylesheet
   out = out.replace(
@@ -950,14 +958,14 @@ async function buildStandaloneEventHtml(event: EventData, opts: ExportOptions = 
   );
   // Replace external script tags with embedded bundle + standalone adapter + inlined SDK + TV app
   const combinedScripts = [
-    `<script>window.__SLOP_BUNDLE__ = ${safeJsonForScript(bundle)};</script>`,
+    `<script>window.__VIBE_BUNDLE__ = ${safeJsonForScript(bundle)};</script>`,
     `<script>\n${escapeInlineScript(sdkJs)}\n</script>`,
     `<script>\n${escapeInlineScript(adapterJs)}\n</script>`,
     `<script>\n${escapeInlineScript(tvJs)}\n</script>`,
   ].join("\n");
 
   out = out.replace(
-    /<script\s+src=["']\/slop-sdk\.js["']><\/script>\s*<script\s+src=["']\/qr\.js["']><\/script>\s*<script\s+src=["']\/tv\.js["']><\/script>/i,
+    /<script\s+src=["']\/(?:vibe|slop)-sdk\.js["']><\/script>\s*<script\s+src=["']\/qr\.js["']><\/script>\s*<script\s+src=["']\/tv\.js["']><\/script>/i,
     () => combinedScripts
   );
 
@@ -1434,11 +1442,11 @@ async function buildCustomizedInstructions(url: URL): Promise<{
     url.searchParams.get("maxPlayers") ?? evSettings.maxParallelPlayers ?? 2
   );
 
-  const folderName = rawName ? slugify(rawName, "slopathlon-game") : "slopathlon-starter-kit";
+  const folderName = rawName ? slugify(rawName, "vibeathlon-game") : "vibeathlon-starter-kit";
 
   const customLines: string[] = [];
   if (ev) {
-    customLines.push(`- **Slopathlon Event:** ${ev.name}`);
+    customLines.push(`- **Vibeathlon Event:** ${ev.name}`);
   }
   if (rawName) {
     customLines.push(`- **Game Title:** ${rawName}`);
@@ -1448,10 +1456,10 @@ async function buildCustomizedInstructions(url: URL): Promise<{
   const secs = maxDurationSeconds % 60;
   const durLabel = mins > 0 ? `${mins}:${String(secs).padStart(2, "0")} (${maxDurationSeconds}s)` : `${maxDurationSeconds}s`;
   customLines.push(
-    `- **Target Max Match Length:** ${durLabel} — read \`Slop.getConfig().maxDuration || ${maxDurationSeconds}\` so the game adapts if replayed in other events.`
+    `- **Target Max Match Length:** ${durLabel} — read \`Vibe.getConfig().maxDuration || ${maxDurationSeconds}\` so the game adapts if replayed in other events.`
   );
   customLines.push(
-    `- **Host Parallel Player Capacity:** Up to **${maxParallelPlayers} player${maxParallelPlayers === 1 ? "" : "s"} simultaneously** — declare supported player counts in \`<meta name="slop:players" content="1-${maxParallelPlayers}" />\`.`
+    `- **Host Parallel Player Capacity:** Up to **${maxParallelPlayers} player${maxParallelPlayers === 1 ? "" : "s"} simultaneously** — declare supported player counts in \`<meta name="vibe:players" content="1-${maxParallelPlayers}" />\`.`
   );
   // Always include Target Machine if customized away from default Pi 500 or if a custom note was provided
   if (powerTier !== 2 || machineNote) {
@@ -1520,7 +1528,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     return res;
   } catch (err) {
-    console.error("[Slopathlon Server Error]", method, url.pathname, err);
+    console.error("[Vibeathlon Server Error]", method, url.pathname, err);
     const msg = err instanceof Error ? err.message : String(err);
     return errorResponse(`Server error: ${msg}`, 500);
   }
@@ -1538,9 +1546,10 @@ async function routeRequest(req: Request): Promise<Response> {
   if (method === "GET" && (path === "/upload" || path === "/upload/")) {
     return serveStaticFile(`${PUBLIC_DIR}/upload.html`);
   }
-  if (method === "GET" && path === "/slop-sdk.js") {
-    const dl = url.searchParams.get("download") === "1" ? "slop-sdk.js" : undefined;
-    return serveStaticFile(`${STARTER_DIR}/slop-sdk.js`, dl);
+  if (method === "GET" && (path === "/vibe-sdk.js" || path === "/slop-sdk.js")) {
+    const dlName = path === "/slop-sdk.js" ? "slop-sdk.js" : "vibe-sdk.js";
+    const dl = url.searchParams.get("download") === "1" ? dlName : undefined;
+    return serveStaticFile(`${STARTER_DIR}/vibe-sdk.js`, dl);
   }
   if (method === "GET" && path.startsWith("/starter-kit/")) {
     const filename = path.slice("/starter-kit/".length);
@@ -1559,9 +1568,9 @@ async function routeRequest(req: Request): Promise<Response> {
         return errorResponse(`Failed to read instructions: ${err}`, 500);
       }
     }
-    if (filename === "slop-sdk.js") {
+    if (filename === "vibe-sdk.js" || filename === "slop-sdk.js") {
       const dl = url.searchParams.get("download") === "1" ? filename : undefined;
-      return serveStaticFile(`${STARTER_DIR}/${filename}`, dl);
+      return serveStaticFile(`${STARTER_DIR}/vibe-sdk.js`, dl);
     }
     return new Response("Not Found", { status: 404 });
   }
@@ -1569,11 +1578,11 @@ async function routeRequest(req: Request): Promise<Response> {
     try {
       const { markdown, folderName } = await buildCustomizedInstructions(url);
       const mdBytes = textEncoder.encode(markdown);
-      const sdkBytes = await Deno.readFile(`${STARTER_DIR}/slop-sdk.js`);
+      const sdkBytes = await Deno.readFile(`${STARTER_DIR}/vibe-sdk.js`);
       const files = [
         { name: `${folderName}/AGENTS.md`, data: mdBytes },
         { name: `${folderName}/CLAUDE.md`, data: mdBytes },
-        { name: `${folderName}/slop-sdk.js`, data: sdkBytes },
+        { name: `${folderName}/vibe-sdk.js`, data: sdkBytes },
       ];
       const zipBytes = buildZip(files);
       return new Response(zipBytes, {
@@ -1957,7 +1966,7 @@ async function routeRequest(req: Request): Promise<Response> {
         playerIds,
         includeScores,
       });
-      const filename = `${slugify(ev.name, ev.id)}-slopathlon.html`;
+      const filename = `${slugify(ev.name, ev.id)}-vibeathlon.html`;
       return new Response(html, {
         status: 200,
         headers: {
@@ -2087,7 +2096,7 @@ async function routeRequest(req: Request): Promise<Response> {
 
       if (!htmlContent.trim()) return errorResponse("HTML file content is empty");
 
-      // Auto-detect metadata from <meta name="slop:*"> if omitted
+      // Auto-detect metadata from <meta name="vibe:*"> (or legacy "slop:*") if omitted
       const detected = extractGameMetaFromHtml(htmlContent);
       if (!title && detected.title) title = detected.title;
       if (!author && detected.author) author = detected.author;
@@ -2268,9 +2277,9 @@ async function routeRequest(req: Request): Promise<Response> {
       if (!(await exists(gamePath))) return errorResponse("Game file missing", 404);
       const [rawHtml, sdkJs] = await Promise.all([
         Deno.readTextFile(gamePath),
-        Deno.readTextFile(`${STARTER_DIR}/slop-sdk.js`),
+        Deno.readTextFile(`${STARTER_DIR}/vibe-sdk.js`),
       ]);
-      const standaloneHtml = inlineSlopSdkIntoGameHtml(rawHtml, sdkJs);
+      const standaloneHtml = inlineVibeSdkIntoGameHtml(rawHtml, sdkJs);
       const dlName = `${slugify(target.title, target.id)}.html`;
       return new Response(standaloneHtml, {
         status: 200,
@@ -2652,15 +2661,15 @@ function openUrlInBrowser(url: string): void {
 
 if (import.meta.main) {
   if (CLI.showHelp) {
-    console.log(`Slopathlon — Local couch-gaming tournament server
+    console.log(`Vibeathlon — Local couch-gaming tournament server
 
 Usage:
-  slopathlon [options]
+  vibeathlon [options]
 
 Options:
   -p, --port <number>     Port to listen on (default: 8000, or PORT env)
       --host <address>    Bind address (default: 0.0.0.0, or HOST env)
-      --data-dir <path>   Folder to store events, games & scores (or SLOPATHLON_DATA_DIR env)
+      --data-dir <path>   Folder to store events, games & scores (or VIBEATHLON_DATA_DIR env)
       --no-browser        Do not automatically open the TV Launcher in a browser
       --open              Automatically open the TV Launcher in a browser
   -h, --help              Show this help message
@@ -2680,7 +2689,7 @@ Options:
         port: PORT,
         hostname: HOST,
         onListen() {
-          console.log(`\n🕹️  SLOPATHLON SERVER RUNNING`);
+          console.log(`\n🕹️  VIBEATHLON SERVER RUNNING`);
           console.log(`   TV Launcher:   ${tvUrl}`);
           for (const u of lanUrls) {
             console.log(`   Upload Portal: ${u}/upload`);
@@ -2692,7 +2701,7 @@ Options:
           }
         },
         onError(err) {
-          console.error("[Slopathlon HTTP Error]", err);
+          console.error("[Vibeathlon HTTP Error]", err);
           return errorResponse("Internal server error", 500);
         },
       },
@@ -2700,9 +2709,9 @@ Options:
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`\n❌ Could not start Slopathlon on ${HOST}:${PORT}: ${msg}`);
+    console.error(`\n❌ Could not start Vibeathlon on ${HOST}:${PORT}: ${msg}`);
     if (err instanceof Deno.errors.AddrInUse) {
-      console.error(`   Port ${PORT} is already in use — Slopathlon may already be running at ${tvUrl}`);
+      console.error(`   Port ${PORT} is already in use — Vibeathlon may already be running at ${tvUrl}`);
       console.error(`   Or start on another port with: --port ${PORT + 1}\n`);
     }
     if (IS_STANDALONE && Deno.build.os === "windows") {

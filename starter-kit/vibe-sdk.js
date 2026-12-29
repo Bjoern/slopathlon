@@ -1,12 +1,13 @@
 /**
- * Slopathlon Game SDK (slop-sdk.js)
+ * Vibeathlon Game SDK (vibe-sdk.js)
  * Zero-dependency input, remappable keyboard controls, audio, and tournament score reporting.
  */
 (function (global) {
   'use strict';
 
   const DEADZONE = 0.22;
-  const STORAGE_KEY = 'slopathlon_keybinds_v1';
+  const STORAGE_KEY = 'vibeathlon_keybinds_v1';
+  const LEGACY_STORAGE_KEY = 'slopathlon_keybinds_v1';
 
   const DEFAULT_BINDINGS = {
     p1: {
@@ -61,7 +62,10 @@
 
   function loadBindings() {
     try {
-      const raw = global.localStorage && global.localStorage.getItem(STORAGE_KEY);
+      const raw =
+        global.localStorage &&
+        (global.localStorage.getItem(STORAGE_KEY) ||
+          global.localStorage.getItem(LEGACY_STORAGE_KEY));
       if (raw) {
         return cloneBindings(JSON.parse(raw));
       }
@@ -82,7 +86,7 @@
     // Notify parent or child frames if embedded
     try {
       if (global.parent && global.parent !== global) {
-        global.parent.postMessage({ type: 'SLOP_KEYBINDS_UPDATED', bindings: cloneBindings(bindings) }, '*');
+        global.parent.postMessage({ type: 'VIBE_KEYBINDS_UPDATED', bindings: cloneBindings(bindings) }, '*');
       }
     } catch (_err) {}
   }
@@ -133,7 +137,7 @@
   }
 
   global.addEventListener('storage', function (e) {
-    if (e.key === STORAGE_KEY) {
+    if (e.key === STORAGE_KEY || e.key === LEGACY_STORAGE_KEY) {
       bindings = loadBindings();
       if (configOverlay) renderKeyConfigButtons();
     }
@@ -141,10 +145,16 @@
 
   global.addEventListener('message', function (e) {
     if (!e.data || typeof e.data !== 'object') return;
-    if (e.data.type === 'SLOP_KEYBINDS_UPDATED' && e.data.bindings) {
+    if (
+      (e.data.type === 'VIBE_KEYBINDS_UPDATED' || e.data.type === 'SLOP_KEYBINDS_UPDATED') &&
+      e.data.bindings
+    ) {
       bindings = cloneBindings(e.data.bindings);
       if (configOverlay) renderKeyConfigButtons();
-    } else if (e.data.type === 'SLOP_GAMEPAD_STATE' && Array.isArray(e.data.pads)) {
+    } else if (
+      (e.data.type === 'VIBE_GAMEPAD_STATE' || e.data.type === 'SLOP_GAMEPAD_STATE') &&
+      Array.isArray(e.data.pads)
+    ) {
       bridgedPads = e.data.pads;
     }
   });
@@ -197,7 +207,7 @@
 
       // Forward Escape to parent launcher if embedded in an iframe
       if (e.code === 'Escape' && global.parent && global.parent !== global) {
-        global.parent.postMessage({ type: 'SLOP_ABORT' }, '*');
+        global.parent.postMessage({ type: 'VIBE_ABORT' }, '*');
       }
     },
     { passive: false }
@@ -275,7 +285,7 @@
       abortHoldFrames++;
       if (abortHoldFrames >= 12 && !abortSent) {
         abortSent = true;
-        global.parent.postMessage({ type: 'SLOP_ABORT' }, '*');
+        global.parent.postMessage({ type: 'VIBE_ABORT' }, '*');
       }
     } else {
       abortHoldFrames = 0;
@@ -404,7 +414,7 @@
 
   function renderKeyConfigButtons() {
     if (!configOverlay) return;
-    const btns = configOverlay.querySelectorAll('[data-slop-bind]');
+    const btns = configOverlay.querySelectorAll('[data-vibe-bind]');
     btns.forEach(function (btn) {
       const pKey = btn.getAttribute('data-pkey');
       const action = btn.getAttribute('data-action');
@@ -432,7 +442,7 @@
     for (const k in keys) keys[k] = false;
 
     const wrap = document.createElement('div');
-    wrap.id = 'slop-keyconfig-overlay';
+    wrap.id = 'vibe-keyconfig-overlay';
     wrap.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:2147483647',
       'background:rgba(5,7,15,0.88)', 'backdrop-filter:blur(6px)',
@@ -452,16 +462,16 @@
     card.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;">' +
         '<h2 style="margin:0;font-size:24px;font-weight:900;letter-spacing:0.04em;">⌨️ CONFIGURE KEYBOARD CONTROLS</h2>' +
-        '<button type="button" id="slop-kc-close-x" style="background:rgba(255,255,255,0.08);color:#fff;border:1.5px solid rgba(255,255,255,0.2);border-radius:10px;padding:7px 14px;font-weight:800;cursor:pointer;">✕ Done</button>' +
+        '<button type="button" id="vibe-kc-close-x" style="background:rgba(255,255,255,0.08);color:#fff;border:1.5px solid rgba(255,255,255,0.2);border-radius:10px;padding:7px 14px;font-weight:800;cursor:pointer;">✕ Done</button>' +
       '</div>' +
-      '<p style="margin:0 0 18px;font-size:14px;color:#98a4cc;">Click any action and press a new key. Changes apply to all Slopathlon games automatically (press <strong>F2</strong> anytime in-game).</p>' +
-      '<div id="slop-kc-cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;"></div>' +
+      '<p style="margin:0 0 18px;font-size:14px;color:#98a4cc;">Click any action and press a new key. Changes apply to all Vibeathlon games automatically (press <strong>F2</strong> anytime in-game).</p>' +
+      '<div id="vibe-kc-cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;"></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px;flex-wrap:wrap;">' +
-        '<button type="button" id="slop-kc-reset" style="background:#242c52;color:#f4f7ff;border:1.5px solid #41508a;border-radius:10px;padding:10px 16px;font-weight:800;font-size:14px;cursor:pointer;">↺ Reset Defaults</button>' +
-        '<button type="button" id="slop-kc-done" style="background:linear-gradient(180deg,#ffe347,#f5b700);color:#140f00;border:none;border-radius:10px;padding:11px 22px;font-weight:900;font-size:15px;cursor:pointer;">✅ Save &amp; Close</button>' +
+        '<button type="button" id="vibe-kc-reset" style="background:#242c52;color:#f4f7ff;border:1.5px solid #41508a;border-radius:10px;padding:10px 16px;font-weight:800;font-size:14px;cursor:pointer;">↺ Reset Defaults</button>' +
+        '<button type="button" id="vibe-kc-done" style="background:linear-gradient(180deg,#ffe347,#f5b700);color:#140f00;border:none;border-radius:10px;padding:11px 22px;font-weight:900;font-size:15px;cursor:pointer;">✅ Save &amp; Close</button>' +
       '</div>';
 
-    const cols = card.querySelector('#slop-kc-cols');
+    const cols = card.querySelector('#vibe-kc-cols');
     [
       { pKey: 'p1', title: 'PLAYER 1', accent: '#00f5d4' },
       { pKey: 'p2', title: 'PLAYER 2', accent: '#ff4d6d' },
@@ -482,7 +492,7 @@
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.setAttribute('data-slop-bind', '1');
+        btn.setAttribute('data-vibe-bind', '1');
         btn.setAttribute('data-pkey', cfg.pKey);
         btn.setAttribute('data-action', act.key);
         btn.style.cssText = 'min-width:116px;padding:7px 12px;border-radius:8px;border:1.5px solid #344278;background:#141a34;color:#00f5d4;font-family:ui-monospace,Consolas,monospace;font-size:13px;font-weight:800;cursor:pointer;';
@@ -505,9 +515,9 @@
     listeningTarget = null;
     renderKeyConfigButtons();
 
-    card.querySelector('#slop-kc-close-x').addEventListener('click', closeKeyConfig);
-    card.querySelector('#slop-kc-done').addEventListener('click', closeKeyConfig);
-    card.querySelector('#slop-kc-reset').addEventListener('click', function () {
+    card.querySelector('#vibe-kc-close-x').addEventListener('click', closeKeyConfig);
+    card.querySelector('#vibe-kc-done').addEventListener('click', closeKeyConfig);
+    card.querySelector('#vibe-kc-reset').addEventListener('click', function () {
       listeningTarget = null;
       resetKeyBindings();
     });
@@ -590,7 +600,7 @@
     }
 
     const message = {
-      type: 'SLOP_RESULT',
+      type: 'VIBE_RESULT',
       scores: scores,
       winnerIndex: winnerIndex,
       summary: typeof data.summary === 'string' ? data.summary : '',
@@ -599,7 +609,7 @@
     if (global.parent && global.parent !== global) {
       global.parent.postMessage(message, '*');
     } else {
-      console.log('[Slop SDK] Standalone SLOP_RESULT:', message);
+      console.log('[Vibe SDK] Standalone VIBE_RESULT:', message);
     }
   }
 
@@ -632,8 +642,11 @@
   }
 
   function getConfig() {
-    if (global.__SLOP_CONFIG__ && typeof global.__SLOP_CONFIG__ === 'object') {
-      const c = global.__SLOP_CONFIG__;
+    const injectedConfig =
+      (global.__VIBE_CONFIG__ && typeof global.__VIBE_CONFIG__ === 'object' && global.__VIBE_CONFIG__) ||
+      (global.__SLOP_CONFIG__ && typeof global.__SLOP_CONFIG__ === 'object' && global.__SLOP_CONFIG__);
+    if (injectedConfig) {
+      const c = injectedConfig;
       const pCount = parseInt(String(c.players || ''), 10);
       const players = pCount >= 1 && pCount <= 8 ? pCount : null;
       const dur = parseInt(String(c.maxDuration || ''), 10);
@@ -681,7 +694,7 @@
     };
   }
 
-  global.Slop = {
+  const api = {
     getInput: getInput,
     finish: finish,
     resetFinish: resetFinish,
@@ -695,4 +708,8 @@
     closeKeyConfig: closeKeyConfig,
     version: '1.2.0',
   };
+
+  global.Vibe = api;
+  // Backward-compatible alias for games built before the rename
+  global.Slop = api;
 })(window);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ALPENBLITZ — Slopathlon 3D Bobsleigh</title>
+<title>ALPENBLITZ — Vibeathlon 3D Bobsleigh</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   html, body {
@@ -24,9 +24,9 @@
 <body>
 <canvas id="game"></canvas>
 
-<script src="/slop-sdk.js"></script>
+<script src="/vibe-sdk.js"></script>
 <script>
-  if (!window.Slop) {
+  if (!window.Vibe) {
     const keys = {};
     addEventListener('keydown', e => {
       if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
@@ -34,12 +34,12 @@
     }, { passive: false });
     addEventListener('keyup', e => { keys[e.code] = false; });
     addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-    window.Slop = {
+    window.Vibe = {
       getInput(p = 0) {
         if (p === 0) return { x: (keys.KeyD?1:0)-(keys.KeyA?1:0), y: (keys.KeyS?1:0)-(keys.KeyW?1:0), a: !!keys.Space, b: !!keys.ShiftLeft, start: !!(keys.Digit1 || keys.KeyP) };
         return { x: (keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0), y: (keys.ArrowDown?1:0)-(keys.ArrowUp?1:0), a: !!keys.Enter, b: !!keys.ShiftRight, start: !!keys.Digit2 };
       },
-      finish(res) { console.log('SLOP_RESULT (standalone):', res); },
+      finish(res) { console.log('VIBE_RESULT (standalone):', res); },
       resetFinish() {},
       playBeep() {},
       getConfig() { return { mode: 'standalone', players: null, p1Name: 'P1', p2Name: 'P2', p1Color: '#00f5d4', p2Color: '#ff4d6d' }; }
@@ -57,8 +57,8 @@
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d', { alpha: false });
 
-  const CFG = Slop.getConfig();
-  const MAX_MATCH_TIME = 120.0;        // Hard 2-minute Slopathlon timer
+  const CFG = Vibe.getConfig();
+  const MAX_MATCH_TIME = 120.0;        // Hard 2-minute Vibeathlon timer
   const GRACE_FINISH_TIME = 12.0;      // In 2P, trailing player gets 12s after leader finishes
 
   const TRACK_LENGTH = 1560.0;         // Meters (~46-54s clean run)
@@ -186,22 +186,22 @@
     }
 
     function beep(freq, dur, type) {
-      Slop.playBeep(freq, dur, type);
+      Vibe.playBeep(freq, dur, type);
     }
 
     function crash() {
-      Slop.playBeep(140, 0.35, 'sawtooth');
-      Slop.playBeep(82, 0.45, 'square');
+      Vibe.playBeep(140, 0.35, 'sawtooth');
+      Vibe.playBeep(82, 0.45, 'square');
     }
 
     function split() {
-      Slop.playBeep(660, 0.09, 'triangle');
-      setTimeout(() => Slop.playBeep(990, 0.16, 'triangle'), 85);
+      Vibe.playBeep(660, 0.09, 'triangle');
+      setTimeout(() => Vibe.playBeep(990, 0.16, 'triangle'), 85);
     }
 
     function finishFanfare() {
       const notes = [523, 659, 784, 1046];
-      notes.forEach((f, idx) => setTimeout(() => Slop.playBeep(f, 0.16, 'triangle'), idx * 95));
+      notes.forEach((f, idx) => setTimeout(() => Vibe.playBeep(f, 0.16, 'triangle'), idx * 95));
     }
 
     return { init, updateContinuous, beep, crash, split, finishFanfare };
@@ -517,7 +517,7 @@
 
   function startMatch() {
     Sound.init();
-    if (typeof Slop.resetFinish === 'function') Slop.resetFinish();
+    if (typeof Vibe.resetFinish === 'function') Vibe.resetFinish();
     finishCalled = false;
     lastResultData = null;
     globalTimer = MAX_MATCH_TIME;
@@ -554,7 +554,7 @@
   // PHYSICS UPDATE PER PLAYER
   // =========================================================================
   function updatePlayer(p, dt) {
-    const inp = Slop.getInput(p.index);
+    const inp = Vibe.getInput(p.index);
     const st = Track.sample(p.s);
 
     // Update particles
@@ -802,7 +802,7 @@
   }
 
   // =========================================================================
-  // SCORING & SLOP.FINISH
+  // SCORING & VIBE.FINISH
   // =========================================================================
   function computePlayerScore(p) {
     const optPct = p.racingFrames > 0 ? Math.round((p.optimalFrames / p.racingFrames) * 100) : 0;
@@ -863,7 +863,7 @@
 
     if (!finishCalled) {
       finishCalled = true;
-      Slop.finish(payload);
+      Vibe.finish(payload);
     }
   }
 
@@ -1765,7 +1765,7 @@
   }
 
   function drawGlobalHUD(W, H) {
-    // Top-center shared Slopathlon 2:00 Countdown + Race Time + Progress Bar
+    // Top-center shared Vibeathlon 2:00 Countdown + Race Time + Progress Bar
     const boxW = numPlayers === 2 ? 320 : 340;
     const boxH = 74;
     const bx = W * 0.5 - boxW * 0.5;
@@ -1887,7 +1887,7 @@
 
     ctx.fillStyle = '#38bdf8';
     ctx.font = '900 24px system-ui, sans-serif';
-    ctx.fillText('SLOPATHLON WINTER EDITION', W * 0.5, H * 0.14);
+    ctx.fillText('VIBEATHLON WINTER EDITION', W * 0.5, H * 0.14);
 
     ctx.font = `italic 900 ${Math.min(116, Math.round(W * 0.072))}px system-ui, sans-serif`;
     ctx.lineWidth = 14;
@@ -2076,7 +2076,7 @@
     } else {
       ctx.fillStyle = '#00f5d4';
       ctx.font = '900 28px system-ui, sans-serif';
-      ctx.fillText('SCORE SUBMITTED TO SLOPATHLON!', W * 0.5, H * 0.89);
+      ctx.fillText('SCORE SUBMITTED TO VIBEATHLON!', W * 0.5, H * 0.89);
     }
 
     ctx.restore();
@@ -2131,8 +2131,8 @@
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
 
-    const p1In = Slop.getInput(0);
-    const p2In = Slop.getInput(1);
+    const p1In = Vibe.getInput(0);
+    const p2In = Vibe.getInput(1);
     const anyStart = p1In.a || p1In.start || p2In.a || p2In.start;
 
     if (gameState === 'TITLE') {
@@ -2140,7 +2140,7 @@
       attractS += 30 * dt;
       if (attractS > TRACK_LENGTH - 80) attractS = 45;
 
-      // Mode toggle if players not locked by Slopathlon Launcher
+      // Mode toggle if players not locked by Vibeathlon Launcher
       if (titleNavCooldown > 0) titleNavCooldown -= dt;
       if (CFG.players === null && titleNavCooldown <= 0) {
         const navX = p1In.x !== 0 ? p1In.x : p2In.x;

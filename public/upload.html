@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SLOPATHLON — Add Games &amp; Join Event</title>
+  <title>VIBEATHLON — Add Games &amp; Join Event</title>
   <link rel="stylesheet" href="/upload.css" />
 </head>
 <body>
   <div class="portal-wrap">
     <header class="portal-header">
       <div>
-        <div class="brand">🕹️ SLOPATHLON · ADD GAMES</div>
+        <div class="brand">🕹️ VIBEATHLON · ADD GAMES</div>
         <p class="subtitle">Build a couch-arcade game with AI, upload it to the TV, or join the player roster</p>
       </div>
       <div class="header-right">
@@ -26,11 +26,11 @@
     <section class="card guide-card">
       <div class="guide-head">
         <div>
-          <h2>🛠️ How to Create a Slopathlon Game</h2>
+          <h2>🛠️ How to Create a Vibeathlon Game</h2>
           <p class="muted">Zero setup needed — optionally customize your kit below, unzip it, point any AI coding agent at the folder, and upload the single HTML file.</p>
         </div>
-        <a id="btn-download-kit" href="/api/starter-kit.zip" download="slopathlon-starter-kit.zip" class="btn btn-gold btn-download-kit">
-          ⬇️ Download slopathlon-starter-kit.zip
+        <a id="btn-download-kit" href="/api/starter-kit.zip" download="vibeathlon-starter-kit.zip" class="btn btn-gold btn-download-kit">
+          ⬇️ Download vibeathlon-starter-kit.zip
         </a>
       </div>
 
@@ -55,13 +55,13 @@
           <div class="step-num">STEP 1</div>
           <h3>Download &amp; Unzip the Kit</h3>
           <p class="muted">
-            Unzip <code id="kit-zip-label">slopathlon-starter-kit.zip</code> — it creates a ready-to-use folder containing
-            customized <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and <code>slop-sdk.js</code> (the input, audio &amp; scoring API).
+            Unzip <code id="kit-zip-label">vibeathlon-starter-kit.zip</code> — it creates a ready-to-use folder containing
+            customized <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and <code>vibe-sdk.js</code> (the input, audio &amp; scoring API).
           </p>
           <div class="kit-links">
             <a id="link-agents-md" href="/starter-kit/AGENTS.md?download=1" class="btn btn-secondary btn-sm">AGENTS.md</a>
             <a id="link-claude-md" href="/starter-kit/CLAUDE.md?download=1" class="btn btn-secondary btn-sm">CLAUDE.md</a>
-            <a href="/slop-sdk.js?download=1" class="btn btn-secondary btn-sm">slop-sdk.js</a>
+            <a href="/vibe-sdk.js?download=1" class="btn btn-secondary btn-sm">vibe-sdk.js</a>
           </div>
         </div>
 
@@ -91,13 +91,13 @@
       </div>
 
       <details class="sdk-details">
-        <summary>Quick SDK Reference (<code>&lt;script src="/slop-sdk.js"&gt;&lt;/script&gt;</code>)</summary>
+        <summary>Quick SDK Reference (<code>&lt;script src="/vibe-sdk.js"&gt;&lt;/script&gt;</code>)</summary>
         <div class="sdk-cheat">
-          <pre><code>const p1 = Slop.getInput(0); // { x, y, a, b, start } — Xbox Pad 1 or remappable keys (default WASD + Space/LShift)
-const p2 = Slop.getInput(1); // { x, y, a, b, start } — Xbox Pad 2 or remappable keys (default Arrows + Enter/RShift)
-Slop.openKeyConfig();        // Built-in keyboard remapper (also opened anytime with F2!)
-Slop.playBeep(660, 0.1, 'square'); // Instant 8-bit Web Audio sound effects
-Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary: 'Won in 1:12!' });</code></pre>
+          <pre><code>const p1 = Vibe.getInput(0); // { x, y, a, b, start } — Xbox Pad 1 or remappable keys (default WASD + Space/LShift)
+const p2 = Vibe.getInput(1); // { x, y, a, b, start } — Xbox Pad 2 or remappable keys (default Arrows + Enter/RShift)
+Vibe.openKeyConfig();        // Built-in keyboard remapper (also opened anytime with F2!)
+Vibe.playBeep(660, 0.1, 'square'); // Instant 8-bit Web Audio sound effects
+Vibe.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary: 'Won in 1:12!' });</code></pre>
         </div>
       </details>
     </section>
@@ -128,7 +128,7 @@ Slop.finish({ scores: [{ playerIndex: 0, score: 1200 }], winnerIndex: 0, summary
             </div>
 
             <div class="field">
-              <label>Supported Parallel Players <span class="opt-tag">auto-detected from &lt;meta name="slop:players"&gt;</span></label>
+              <label>Supported Parallel Players <span class="opt-tag">auto-detected from &lt;meta name="vibe:players"&gt;</span></label>
               <div class="mode-pills mode-pills-6" id="mode-pills">
                 <button type="button" class="mode-pill" data-mode="1P">1P</button>
                 <button type="button" class="mode-pill" data-mode="2P">2P</button>

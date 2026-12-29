@@ -1,8 +1,8 @@
-// SLOPATHLON — TV Launcher, Olympics Guided Stage, Controller Nav, Game Runner & Victory Podium
+// VIBEATHLON — TV Launcher, Olympics Guided Stage, Controller Nav, Game Runner & Victory Podium
 (function () {
   'use strict';
 
-  const STANDALONE = window.__SLOP_STANDALONE__ || null;
+  const STANDALONE = window.__VIBE_STANDALONE__ || window.__SLOP_STANDALONE__ || null;
 
   const AVATAR_CATEGORIES = [
     {
@@ -493,7 +493,7 @@
 
   // Keyboard Navigation
   document.addEventListener('keydown', (e) => {
-    if (document.getElementById('slop-keyconfig-overlay')) return;
+    if (document.getElementById('vibe-keyconfig-overlay') || document.getElementById('slop-keyconfig-overlay')) return;
     if (isGameActivelyPlaying()) {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -510,7 +510,7 @@
         return;
       }
       if (state.olympics.launching) return;
-      const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
+      const kb = window.Vibe && window.Vibe.getKeyBindings ? window.Vibe.getKeyBindings() : null;
       const p1A = kb?.p1?.a || 'Space';
       const p2A = kb?.p2?.a || 'Enter';
 
@@ -573,7 +573,7 @@
       if (unlockedIndices.length === 0) return;
 
       const firstUnlocked = unlockedIndices[0];
-      const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
+      const kb = window.Vibe && window.Vibe.getKeyBindings ? window.Vibe.getKeyBindings() : null;
       const p1A = kb?.p1?.a || 'Space';
       const p2A = kb?.p2?.a || 'Enter';
 
@@ -778,11 +778,11 @@
                 : [],
             }));
             try {
-              frame.contentWindow.postMessage({ type: 'SLOP_GAMEPAD_STATE', pads: snap }, '*');
+              frame.contentWindow.postMessage({ type: 'VIBE_GAMEPAD_STATE', pads: snap }, '*');
             } catch {}
           }
         }
-      } else if (isOlympicsReadyActive() && !document.getElementById('slop-keyconfig-overlay')) {
+      } else if (isOlympicsReadyActive() && !document.getElementById('vibe-keyconfig-overlay') && !document.getElementById('slop-keyconfig-overlay')) {
         // Dedicated per-controller Ready Check handling (1..8 controllers)
         if (!state.olympics.launching && connected.length > 0) {
           const nextPrevA = [];
@@ -822,7 +822,7 @@
           state.olympics.prevPadA = [];
           state.olympics.prevPadB = [];
         }
-      } else if (isResultVotingActive() && !document.getElementById('slop-keyconfig-overlay')) {
+      } else if (isResultVotingActive() && !document.getElementById('vibe-keyconfig-overlay') && !document.getElementById('slop-keyconfig-overlay')) {
         // Simultaneous per-controller 1-5 star voting (supports 1..8 controllers, with single-controller fallback)
         if (connected.length > 0) {
           const now = performance.now();
@@ -903,7 +903,7 @@
           state.vote.prevPadB = nextB;
           state.vote.prevPadX = nextX;
         }
-      } else if (connected.length > 0 && !document.getElementById('slop-keyconfig-overlay')) {
+      } else if (connected.length > 0 && !document.getElementById('vibe-keyconfig-overlay') && !document.getElementById('slop-keyconfig-overlay')) {
         let dir = null;
         let a = false;
         let b = false;
@@ -1091,7 +1091,7 @@
     const url = `/api/events/${encodeURIComponent(ev.id)}/export${qs ? `?${qs}` : ''}`;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${ev.id}-slopathlon.html`;
+    a.download = `${ev.id}-vibeathlon.html`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1180,11 +1180,11 @@
     }
     const url = getUploadUrl();
     document.getElementById('upload-url').textContent = url;
-    if (url !== lastQrUrl && window.SlopQR) {
+    if (url !== lastQrUrl && window.VibeQR) {
       lastQrUrl = url;
       const canvas = document.getElementById('qr-canvas');
       try {
-        window.SlopQR.renderToCanvas(canvas, url, { fg: '#080a12', bg: '#ffffff', quiet: 2 });
+        window.VibeQR.renderToCanvas(canvas, url, { fg: '#080a12', bg: '#ffffff', quiet: 2 });
       } catch {
         // ignore
       }
@@ -1709,9 +1709,9 @@
       ? `by ${game.author} · ${matchPlayers.length}P Match · Max ${formatDurationShort(durSec)}`
       : `${matchPlayers.length}P Match`;
 
-    const kb = window.Slop && window.Slop.getKeyBindings ? window.Slop.getKeyBindings() : null;
-    const p1KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p1?.a || 'Space') : 'Space';
-    const p2KeyLabel = window.Slop && window.Slop.formatKeyCode ? window.Slop.formatKeyCode(kb?.p2?.a || 'Enter') : 'Enter';
+    const kb = window.Vibe && window.Vibe.getKeyBindings ? window.Vibe.getKeyBindings() : null;
+    const p1KeyLabel = window.Vibe && window.Vibe.formatKeyCode ? window.Vibe.formatKeyCode(kb?.p1?.a || 'Space') : 'Space';
+    const p2KeyLabel = window.Vibe && window.Vibe.formatKeyCode ? window.Vibe.formatKeyCode(kb?.p2?.a || 'Enter') : 'Enter';
 
     const namesBanner = matchPlayers
       .slice(0, 8)
@@ -2651,7 +2651,7 @@
   }
 
   // ============================================================
-  // Game Runner, SLOP_RESULT & Judge's Override
+  // Game Runner, VIBE_RESULT & Judge's Override
   // ============================================================
   function startGameRun(mode) {
     const game = state.selectedGame;
@@ -2805,9 +2805,9 @@
     document.getElementById('overlay-abort').classList.add('hidden');
     const frame = document.getElementById('game-frame');
     try {
-      if (frame && frame.contentWindow && window.Slop && window.Slop.getKeyBindings) {
+      if (frame && frame.contentWindow && window.Vibe && window.Vibe.getKeyBindings) {
         frame.contentWindow.postMessage(
-          { type: 'SLOP_KEYBINDS_UPDATED', bindings: window.Slop.getKeyBindings() },
+          { type: 'VIBE_KEYBINDS_UPDATED', bindings: window.Vibe.getKeyBindings() },
           '*'
         );
       }
@@ -2820,7 +2820,7 @@
     refreshAll(state.viewingEventId).then(() => ensureFocus());
   }
 
-  async function handleSlopResult(msg) {
+  async function handleVibeResult(msg) {
     const run = state.running;
     if (!run) return;
 
@@ -3416,13 +3416,13 @@
 
   window.addEventListener('message', (e) => {
     if (!e.data || typeof e.data !== 'object') return;
-    if (e.data.type === 'SLOP_RESULT') {
-      handleSlopResult(e.data);
-    } else if (e.data.type === 'SLOP_ABORT') {
+    if (e.data.type === 'VIBE_RESULT' || e.data.type === 'SLOP_RESULT') {
+      handleVibeResult(e.data);
+    } else if (e.data.type === 'VIBE_ABORT' || e.data.type === 'SLOP_ABORT') {
       if (isGameActivelyPlaying()) {
         openAbortOverlay();
       }
-    } else if (e.data.type === 'SLOP_KEYBINDS_UPDATED') {
+    } else if (e.data.type === 'VIBE_KEYBINDS_UPDATED' || e.data.type === 'SLOP_KEYBINDS_UPDATED') {
       const frame = document.getElementById('game-frame');
       if (frame && frame.contentWindow && e.source !== frame.contentWindow) {
         try { frame.contentWindow.postMessage(e.data, '*'); } catch {}
@@ -3841,8 +3841,8 @@
     const eyebrow = document.getElementById('victory-eyebrow');
     if (eyebrow) {
       eyebrow.textContent = isGames
-        ? '⭐ SLOPATHLON GAME OF THE NIGHT AWARDS ⭐'
-        : '🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆';
+        ? '⭐ VIBEATHLON GAME OF THE NIGHT AWARDS ⭐'
+        : '🏆 VIBEATHLON CHAMPIONSHIP RESULTS 🏆';
     }
 
     const switchBtn = document.getElementById('btn-victory-switch');
@@ -3894,7 +3894,7 @@
     document.getElementById('victory-players-view').classList.remove('hidden');
     document.getElementById('victory-games-view').classList.add('hidden');
     const eyebrow = document.getElementById('victory-eyebrow');
-    if (eyebrow) eyebrow.textContent = '🏆 SLOPATHLON CHAMPIONSHIP RESULTS 🏆';
+    if (eyebrow) eyebrow.textContent = '🏆 VIBEATHLON CHAMPIONSHIP RESULTS 🏆';
     const tabP = document.getElementById('btn-victory-tab-players');
     if (tabP && tabG) {
       tabP.classList.add('active', 'btn-gold');
@@ -4221,8 +4221,8 @@
   // Wire UI Events & Boot
   // ============================================================
   function openKeyConfigOverlay() {
-    if (window.Slop && typeof window.Slop.openKeyConfig === 'function') {
-      window.Slop.openKeyConfig();
+    if (window.Vibe && typeof window.Vibe.openKeyConfig === 'function') {
+      window.Vibe.openKeyConfig();
     }
   }
 

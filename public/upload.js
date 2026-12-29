@@ -1,4 +1,4 @@
-// SLOPATHLON — Guest Upload & Join Portal Logic
+// VIBEATHLON — Guest Upload & Join Portal Logic
 (function () {
   'use strict';
 
@@ -371,10 +371,10 @@
     document.getElementById('drop-title').textContent = `✅ ${file.name}`;
     document.getElementById('drop-sub').textContent = `${(file.size / 1024).toFixed(1)} KB · click or drop to replace`;
 
-    // Auto-detect self-announced <meta name="slop:*"> tags
-    const metaTitle = extractMetaTag(text, 'slop:title');
-    const metaAuthor = extractMetaTag(text, 'slop:author');
-    const metaPlayers = extractMetaTag(text, 'slop:players');
+    // Auto-detect self-announced <meta name="vibe:*"> (or legacy "slop:*") tags
+    const metaTitle = extractMetaTag(text, 'vibe:title') || extractMetaTag(text, 'slop:title');
+    const metaAuthor = extractMetaTag(text, 'vibe:author') || extractMetaTag(text, 'slop:author');
+    const metaPlayers = extractMetaTag(text, 'vibe:players') || extractMetaTag(text, 'slop:players');
     const detectedBits = [];
 
     const titleInput = document.getElementById('game-title');
@@ -384,7 +384,7 @@
     } else if (!titleInput.value.trim()) {
       const titleTag = text.match(/<title[^>]*>([^<]+)<\/title>/i);
       if (titleTag && titleTag[1].trim()) {
-        titleInput.value = titleTag[1].trim().replace(/\s*[—–-]\s*Slopathlon.*$/i, '').trim().slice(0, 64);
+        titleInput.value = titleTag[1].trim().replace(/\s*[—–-]\s*(?:Vibeathlon|Slopathlon).*$/i, '').trim().slice(0, 64);
       } else {
         const clean = file.name
           .replace(/\.html?$/i, '')
@@ -408,19 +408,25 @@
       detectedBits.push(range.playerMode);
     }
 
-    // Helpful check for Slop SDK usage & detected metadata
+    // Helpful check for Vibe SDK usage & detected metadata
     const sdkEl = document.getElementById('sdk-check');
-    const hasSdk = text.includes('slop-sdk.js') || text.includes('SLOP_RESULT') || text.includes('Slop.finish');
+    const hasSdk =
+      text.includes('vibe-sdk.js') ||
+      text.includes('VIBE_RESULT') ||
+      text.includes('Vibe.finish') ||
+      text.includes('slop-sdk.js') ||
+      text.includes('SLOP_RESULT') ||
+      text.includes('Slop.finish');
     sdkEl.classList.remove('hidden', 'ok', 'warn');
     if (hasSdk) {
       sdkEl.classList.add('ok');
       sdkEl.textContent =
         detectedBits.length > 0
-          ? `✓ Slop SDK + metadata detected (${detectedBits.join(' · ')})`
-          : '✓ Slopathlon SDK detected';
+          ? `✓ Vibe SDK + metadata detected (${detectedBits.join(' · ')})`
+          : '✓ Vibeathlon SDK detected';
     } else {
       sdkEl.classList.add('warn');
-      sdkEl.textContent = "ℹ️ No slop-sdk.js detected (still playable — use Judge's Override for scores)";
+      sdkEl.textContent = "ℹ️ No vibe-sdk.js detected (still playable — use Judge's Override for scores)";
     }
   }
 
@@ -580,7 +586,7 @@
       resetUploadForm();
       await loadEventDetails(state.selectedEventId);
     } catch (err) {
-      console.error('[Slopathlon Upload Error]', err);
+      console.error('[Vibeathlon Upload Error]', err);
       showToast(`${state.editingGameId ? 'Update' : 'Upload'} failed: ${err.message}`);
     } finally {
       btn.disabled = false;
@@ -812,7 +818,7 @@
     if (!nameInput || !zipBtn) return;
 
     const rawName = nameInput.value.trim();
-    const slug = slugifyName(rawName) || 'slopathlon-starter-kit';
+    const slug = slugifyName(rawName) || 'vibeathlon-starter-kit';
     const zipName = `${slug}.zip`;
 
     const params = new URLSearchParams();
@@ -836,7 +842,7 @@
       const durTxt = maxDur % 60 === 0 ? `${maxDur / 60}-minute` : `${maxDur}-second`;
       const pTxt = maxPar === 1 ? '1-player' : `1-${maxPar} player`;
       if (rawName) {
-        promptEl.textContent = `Read AGENTS.md and build "${rawName}" as a fun ${pTxt} couch arcade game in a single ${slug}.html file with a ${durTxt} max timer (via Slop.getConfig().maxDuration) and a Pause/Help menu.`;
+        promptEl.textContent = `Read AGENTS.md and build "${rawName}" as a fun ${pTxt} couch arcade game in a single ${slug}.html file with a ${durTxt} max timer (via Vibe.getConfig().maxDuration) and a Pause/Help menu.`;
       } else {
         promptEl.textContent = EXAMPLE_PROMPTS[promptIdx];
       }
@@ -959,7 +965,7 @@
       }
       const qs = params.toString();
       dl.href = `/api/events/${encodeURIComponent(ev.id)}/export${qs ? `?${qs}` : ''}`;
-      dl.setAttribute('download', `${slugifyName(ev.name) || ev.id}-slopathlon.html`);
+      dl.setAttribute('download', `${slugifyName(ev.name) || ev.id}-vibeathlon.html`);
     }
   }
 

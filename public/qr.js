@@ -373,5 +373,5 @@
     }
   }
 
-  global.SlopQR = { createMatrix, renderToCanvas };
+  global.VibeQR = { createMatrix, renderToCanvas };
 })(window);

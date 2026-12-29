@@ -1,14 +1,14 @@
-// SLOPATHLON — Offline Standalone Runtime Adapter
+// VIBEATHLON — Offline Standalone Runtime Adapter
 // Embedded automatically inside exported zero-server tournament HTML files.
 (function (global) {
   'use strict';
 
-  const bundle = global.__SLOP_BUNDLE__;
+  const bundle = global.__VIBE_BUNDLE__ || global.__SLOP_BUNDLE__;
   if (!bundle || !bundle.event) return;
 
   const RANK_POINTS = [10, 7, 5, 3];
   const PARTICIPATION_POINTS = 1;
-  const STORAGE_KEY = 'slopathlon_standalone_v2_' + bundle.event.id + '_' + String(bundle.exportedAt || '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
+  const STORAGE_KEY = 'vibeathlon_standalone_v2_' + bundle.event.id + '_' + String(bundle.exportedAt || '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
 
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -444,12 +444,12 @@
   }
 
   function buildGameHtmlWithSdk(rawHtml, config) {
-    const sdk = bundle.slopSdkSource || '';
+    const sdk = bundle.vibeSdkSource || bundle.slopSdkSource || '';
     const cfgScript = config
-      ? `<script>window.__SLOP_CONFIG__=${safeJson(config)};</script>\n`
+      ? `<script>window.__VIBE_CONFIG__=${safeJson(config)};window.__SLOP_CONFIG__=window.__VIBE_CONFIG__;</script>\n`
       : '';
     const inlineTag = `${cfgScript}<script>\n${escapeInlineScript(sdk)}\n</script>`;
-    const sdkRe = /<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?slop-sdk\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi;
+    const sdkRe = /<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?(?:vibe|slop)-sdk\.js(?:\?[^"']*)?["'][^>]*>\s*<\/script>/gi;
     if (sdkRe.test(rawHtml)) {
       return rawHtml.replace(sdkRe, () => inlineTag);
     }
@@ -869,7 +869,7 @@
     throw new Error('Unsupported offline operation: ' + method + ' ' + path);
   }
 
-  global.__SLOP_STANDALONE__ = {
+  global.__VIBE_STANDALONE__ = {
     isStandalone: true,
     exportedAt: bundle.exportedAt,
     api: localApi,

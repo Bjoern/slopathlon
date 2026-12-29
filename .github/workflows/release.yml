@@ -34,33 +34,33 @@ jobs:
         include:
           - name: windows-x64
             target: x86_64-pc-windows-msvc
-            bin: slopathlon-windows-x64.exe
-            archive: slopathlon-windows-x64.exe
+            bin: vibeathlon-windows-x64.exe
+            archive: vibeathlon-windows-x64.exe
             format: raw
           - name: windows-arm64
             target: aarch64-pc-windows-msvc
-            bin: slopathlon-windows-arm64.exe
-            archive: slopathlon-windows-arm64.exe
+            bin: vibeathlon-windows-arm64.exe
+            archive: vibeathlon-windows-arm64.exe
             format: raw
           - name: macos-arm64
             target: aarch64-apple-darwin
-            bin: slopathlon
-            archive: slopathlon-macos-arm64.zip
+            bin: vibeathlon
+            archive: vibeathlon-macos-arm64.zip
             format: zip
           - name: macos-x64
             target: x86_64-apple-darwin
-            bin: slopathlon
-            archive: slopathlon-macos-x64.zip
+            bin: vibeathlon
+            archive: vibeathlon-macos-x64.zip
             format: zip
           - name: linux-x64
             target: x86_64-unknown-linux-gnu
-            bin: slopathlon
-            archive: slopathlon-linux-x64.tar.gz
+            bin: vibeathlon
+            archive: vibeathlon-linux-x64.tar.gz
             format: tar.gz
           - name: linux-arm64
             target: aarch64-unknown-linux-gnu
-            bin: slopathlon
-            archive: slopathlon-linux-arm64.tar.gz
+            bin: vibeathlon
+            archive: vibeathlon-linux-arm64.tar.gz
             format: tar.gz
 
     steps:
@@ -98,14 +98,14 @@ jobs:
           set -euo pipefail
           chmod +x "build/${{ matrix.bin }}"
           SMOKE_DIR="$(mktemp -d)"
-          cp "build/${{ matrix.bin }}" "$SMOKE_DIR/slopathlon"
+          cp "build/${{ matrix.bin }}" "$SMOKE_DIR/vibeathlon"
 
           # Verify --help works without creating a data directory
-          "$SMOKE_DIR/slopathlon" --help
+          "$SMOKE_DIR/vibeathlon" --help
           test ! -d "$SMOKE_DIR/data"
 
           # Start standalone binary from isolated directory (proves embedded assets work)
-          (cd "$SMOKE_DIR" && exec env NO_BROWSER=1 ./slopathlon --port 18765) &
+          (cd "$SMOKE_DIR" && exec env NO_BROWSER=1 ./vibeathlon --port 18765) &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
 
@@ -116,14 +116,15 @@ jobs:
             sleep 0.5
           done
 
-          curl -fsS http://127.0.0.1:18765/ | grep -qi "slopathlon"
-          curl -fsS http://127.0.0.1:18765/upload | grep -qi "slopathlon"
+          curl -fsS http://127.0.0.1:18765/ | grep -qi "vibeathlon"
+          curl -fsS http://127.0.0.1:18765/upload | grep -qi "vibeathlon"
+          curl -fsS http://127.0.0.1:18765/vibe-sdk.js | grep -q "Vibe"
           curl -fsS http://127.0.0.1:18765/slop-sdk.js | grep -q "Slop"
-          curl -fsS http://127.0.0.1:18765/api/events | grep -q "test-slopathlon"
+          curl -fsS http://127.0.0.1:18765/api/events | grep -q "test-vibeathlon"
           curl -fsS http://127.0.0.1:18765/api/starter-kit.zip -o "$SMOKE_DIR/kit.zip"
           test -s "$SMOKE_DIR/kit.zip"
-          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/alpenblitz.html"
-          test -f "$SMOKE_DIR/data/events/test-slopathlon/games/figure-skating.html"
+          test -f "$SMOKE_DIR/data/events/test-vibeathlon/games/alpenblitz.html"
+          test -f "$SMOKE_DIR/data/events/test-vibeathlon/games/figure-skating.html"
           echo "Smoke test passed!"
 
       - name: Package release asset
@@ -188,10 +189,10 @@ jobs:
           fi
 
           if [ "$TAG" = "latest" ]; then
-            TITLE="Slopathlon (Latest Build)"
+            TITLE="Vibeathlon (Latest Build)"
             IS_ROLLING="true"
           else
-            TITLE="Slopathlon ${TAG}"
+            TITLE="Vibeathlon ${TAG}"
             IS_ROLLING="false"
           fi
 
@@ -202,24 +203,24 @@ jobs:
           cat > release-notes.md <<'EOF'
           ## 🕹️ Standalone Downloads (No Deno or Setup Required)
 
-          Download the version for your computer, run it, and Slopathlon will automatically open in your browser at `http://localhost:8000/`.
+          Download the version for your computer, run it, and Vibeathlon will automatically open in your browser at `http://localhost:8000/`.
 
           | Platform | Architecture | Download |
           | --- | --- | --- |
-          | **Windows** | 64-bit (Intel / AMD) | `slopathlon-windows-x64.exe` |
-          | **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `slopathlon-windows-arm64.exe` |
-          | **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `slopathlon-macos-arm64.zip` |
-          | **macOS** | Intel | `slopathlon-macos-x64.zip` |
-          | **Linux** | 64-bit (x86_64) | `slopathlon-linux-x64.tar.gz` |
-          | **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `slopathlon-linux-arm64.tar.gz` |
+          | **Windows** | 64-bit (Intel / AMD) | `vibeathlon-windows-x64.exe` |
+          | **Windows** | ARM64 (Snapdragon / Copilot+ PC) | `vibeathlon-windows-arm64.exe` |
+          | **macOS** | Apple Silicon (M1 / M2 / M3 / M4) | `vibeathlon-macos-arm64.zip` |
+          | **macOS** | Intel | `vibeathlon-macos-x64.zip` |
+          | **Linux** | 64-bit (x86_64) | `vibeathlon-linux-x64.tar.gz` |
+          | **Linux (ARM64)** | Raspberry Pi 500 / Pi 4 / Pi 5 (64-bit OS) | `vibeathlon-linux-arm64.tar.gz` |
 
           ### Quick Start
-          - **Windows:** Double-click `slopathlon-windows-x64.exe` (if SmartScreen appears, click **More info → Run anyway**). Allow Private Network firewall access so guests on Wi-Fi can upload games.
-          - **macOS:** Double-click the `.zip` to extract, then double-click `slopathlon`. On first run, macOS Gatekeeper may ask for confirmation — go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./slopathlon` in Terminal).
+          - **Windows:** Double-click `vibeathlon-windows-x64.exe` (if SmartScreen appears, click **More info → Run anyway**). Allow Private Network firewall access so guests on Wi-Fi can upload games.
+          - **macOS:** Double-click the `.zip` to extract, then double-click `vibeathlon`. On first run, macOS Gatekeeper may ask for confirmation — go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -d com.apple.quarantine ./vibeathlon` in Terminal).
           - **Linux / Raspberry Pi:** Extract and run:
             ```bash
-            tar -xzf slopathlon-linux-arm64.tar.gz
-            ./slopathlon
+            tar -xzf vibeathlon-linux-arm64.tar.gz
+            ./vibeathlon
             ```
 
           ### CLI Options
